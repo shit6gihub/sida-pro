@@ -13,7 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ReplayTreeSpatial from './ReplayTreeSpatial'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { GitBranch, RefreshCw } from 'lucide-react'
 import {
   marketReplayApi,
@@ -25,7 +25,7 @@ import { Button } from '@sida/base-ui/components/ui/button'
 import { Skeleton } from '@/components/Skeleton'
 import ReplayPromotionTree from '@/components/ReplayPromotionTree'
 import { useI18n } from '@/hooks/useI18n'
-import { navBackState } from '@/lib/nav-back'
+import { navBackState, useBackTarget, type NavBackState } from '@/lib/nav-back'
 import { safeFixed, safeInt } from '@/lib/format'
 
 const SERIES_DAYS = 10
@@ -71,7 +71,22 @@ export default function ReplayTreePage() {
   const navigate = useNavigate()
   const [tree, setTree] = useState<ReplayTreeResult | null>(null)
   const [series, setSeries] = useState<ReplaySeriesResp | null>(null)
-  const [treeDate, setTreeDate] = useState<string | undefined>(undefined)
+  const [params, setParams] = useSearchParams()
+  const route = useLocation()
+  const back = useBackTarget()
+  const board = params.get('board')
+  const candidate = params.get('date')?.replace(/-/g, '')
+  const treeDate = candidate && /^\d{8}$/.test(candidate) ? candidate : undefined
+  const archiveAt = params.get('archiveAt')
+  const archiveReturn = Boolean(board && (route.state as NavBackState | null)?.navBack?.path.startsWith('/heatmap?view=archive&'))
+  const setTreeDate = useCallback((date?: string) => {
+    setParams(previous => {
+      const next = new URLSearchParams(previous)
+      if (date) next.set('date', date)
+      else next.delete('date')
+      return next
+    }, { replace: true, state: route.state })
+  }, [route.state, setParams])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [showSpatial, setShowSpatial] = useState(false)
@@ -111,20 +126,28 @@ export default function ReplayTreePage() {
 
   const pick = useCallback(
     (symbol: string) =>
-      navigate(`/stocks/${encodeURIComponent(symbol)}`, {
-        state: navBackState('/replay-tree', '连板晋级树'),
+      navigate(`/stocks/${encodeURIComponent(symbol)}${archiveAt ? `?${new URLSearchParams({ archiveAt })}` : ''}`, {
+        state: archiveReturn ? route.state : navBackState(`/replay-tree${route.search}`, '连板晋级树'),
       }),
-    [navigate],
+    [archiveAt, archiveReturn, navigate, route.search, route.state],
   )
 
-  if (loading && !tree) return <PageSkeleton />
+  const archiveHeader = board && (
+    <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
+      {archiveReturn && back && <Button type="button" variant="ghost" className="min-h-11" onClick={back.onBack}>{back.label}</Button>}
+      <span>来自板块 {board} · 晋级树使用交易日日终全市场数据</span>
+    </div>
+  )
+
+  if (loading && !tree) return <>{archiveHeader}<PageSkeleton /></>
   if (error && !tree)
-    return <div className="p-8 text-center text-[12px] text-rose-500">{error}</div>
-  if (!tree) return <div className="p-8 text-center text-[12px] text-muted-foreground">{t('replayTree.empty')}</div>
+    return <>{archiveHeader}<div className="p-8 text-center text-[12px] text-rose-500">{error}</div></>
+  if (!tree) return <>{archiveHeader}<div className="p-8 text-center text-[12px] text-muted-foreground">{t('replayTree.empty')}</div></>
 
   if (!isTreeAvailable(tree)) {
     return (
       <div className="sida-page-enter space-y-4" data-testid="replay-tree-unavailable">
+        {archiveHeader}
         <div className="analysis-section">
           <div className="flex items-center gap-2">
             <GitBranch className="h-4 w-4 text-muted-foreground" />
@@ -171,6 +194,7 @@ export default function ReplayTreePage() {
 
   return (
     <div className="sida-page-enter space-y-4" data-testid="replay-tree">
+      {archiveHeader}
       {/* 页头 */}
       <div className="analysis-section">
         <div className="flex flex-wrap items-center justify-between gap-3">

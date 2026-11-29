@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { TabActiveProvider, useTabActive } from '@sida/base-ui'
 import { AssistantConversationLoader } from '@/components/AssistantConversationLoader'
+import { Button } from '@sida/base-ui/components/ui/button'
+import { useBackTarget } from '@/lib/nav-back'
 import { AssistantActivityContext } from '@/lib/assistant-avatar'
 import { readStockRouteAnchor } from '@/lib/copilot/route-anchor'
 
@@ -84,6 +86,8 @@ export function AssistantWorkspaceProvider({ children, enabled = true }: { child
 
 /** 工作区页签只提供承载位置，实际会话由同一个 Provider 持有。 */
 export function AssistantPageHost() {
+  const archive = new URLSearchParams(useLocation().search).get('archive') === '1'
+  const back = useBackTarget()
   const context = useAssistantWorkspace()
   const active = useTabActive()
   const host = useRef<HTMLDivElement>(null)
@@ -93,5 +97,8 @@ export function AssistantPageHost() {
     register(host.current)
     return () => register(null)
   }, [register, active])
-  return <div ref={host} className="min-h-[240px]" data-assistant-page-host />
+  return <>
+    {archive && back && <Button type="button" variant="ghost" className="min-h-11" onClick={back.onBack}>{back.label}</Button>}
+    <div ref={host} className="min-h-[240px]" data-assistant-page-host />
+  </>
 }

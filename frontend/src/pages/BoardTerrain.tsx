@@ -13,13 +13,14 @@ const BEIJING_TIME = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
 })
 
-interface BoardFrame {
+export interface BoardFrame {
   time: number
   cells: readonly TreemapCell[]
   snapshot: BoardSpatialSnapshot
 }
 
 function sourceName(source?: string) {
+  if (source === 'tdx_tq') return '通达信采样'
   if (source === 'tdx') return '通达信'
   if (source === 'ths') return '同花顺'
   return source ?? '未记录'
@@ -82,18 +83,19 @@ function comparable(before: BoardFrame, after: BoardFrame) {
     && BEIJING_DATE.format(before.time) === BEIJING_DATE.format(after.time)
 }
 
-export function boardReplayEvents(frames: readonly BoardFrame[]) {
+export function boardReplayEvents(frames: readonly BoardFrame[], archived = false) {
   return frames.flatMap((frame, index) => {
     const prior = frames[index - 1]
-    if (!prior || !comparable(prior, frame)) return []
-    const previous = new Map(prior.cells.map(cell => [cell.blockCode, cell]))
+    if (!archived && (!prior || !comparable(prior, frame))) return []
+    const previous = new Map(prior?.cells.map(cell => [cell.blockCode, cell]))
     return frame.cells.flatMap(cell => {
       const before = previous.get(cell.blockCode)
       const changes = cell.anomaly?.kinds.filter(kind => {
+        if (archived) return true
         const priorValue = kind === 'heavy_volume' ? before?.volumeRatio : before?.speed
         return safeNum(priorValue) != null && !before?.anomaly?.kinds.includes(kind)
       })
-      return before && changes?.length ? [{
+      return (archived || before) && changes?.length ? [{
         index, time: frame.time, id: cell.blockCode, name: cell.name,
         label: changes.map(kind => ANOMALY_LABEL[kind]).join(' · '),
       }] : []
@@ -101,44 +103,49 @@ export function boardReplayEvents(frames: readonly BoardFrame[]) {
   }).reverse().slice(0, 8)
 }
 
-export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
+export default function BoardTerrain({ cells, metric, snapshot, onOpen, archive, renderArchiveActions }: {
   cells: readonly TreemapCell[]
   metric: HeatAreaMetric
   snapshot: BoardSpatialSnapshot
-  onOpen: (id: string) => void
+  onOpen: (id: string, at?: number) => void
+  archive?: { frames: readonly BoardFrame[]; layout: readonly TreemapCell[]; intervalSeconds: number; initialBoard?: string }
+  renderArchiveActions?: (id: string, at: number, cell: TreemapCell) => React.ReactNode
 }) {
   const [recorded, setRecorded] = useState<readonly BoardFrame[]>([])
   const [layout, setLayout] = useState<{ day: string; cells: readonly TreemapCell[] }>()
-  const [selectedId, setSelectedId] = useState<string>()
+  const [selectedId, setSelectedId] = useState(archive?.initialBoard)
   const [focusRequest, setFocusRequest] = useState<{ id: string }>()
   const [showReference, setShowReference] = useState(false)
   const time = cells.length && snapshot.live && !snapshot.updateFailed && snapshot.asOf ? Date.parse(snapshot.asOf) : NaN
   const previous = recorded[recorded.length - 1]
-  if (Number.isFinite(time) && (!previous || time > previous.time)) {
+  if (!archive && Number.isFinite(time) && (!previous || time > previous.time)) {
     const day = BEIJING_DATE.format(time)
     const sameDay = previous && BEIJING_DATE.format(previous.time) === day
     if (layout?.day !== day) setLayout({ day, cells })
     setRecorded([...(sameDay ? recorded.slice(-59) : []), { time, cells, snapshot }])
   }
 
-  const replay = useFrameReplay(recorded)
+  const replay = useFrameReplay(archive?.frames ?? recorded)
   const frame = replay.frames[replay.cursor]
-  const displayed = replay.following ? cells : frame?.cells ?? cells
-  const shownSnapshot = !replay.following && frame ? frame.snapshot : snapshot
-  const shownTime = replay.following ? (snapshot.asOf && snapshot.live ? Date.parse(snapshot.asOf) : NaN) : frame?.time ?? NaN
+  const isLive = !archive && replay.following
+  const displayed = isLive ? cells : frame?.cells ?? cells
+  const shownSnapshot = !isLive && frame ? frame.snapshot : snapshot
+  const shownTime = isLive ? (snapshot.asOf && snapshot.live ? Date.parse(snapshot.asOf) : NaN) : frame?.time ?? NaN
   const frameTime = Number.isFinite(shownTime)
     ? `${BEIJING_DATE.format(shownTime)} ${BEIJING_TIME.format(shownTime)}（北京时间）`
     : `数据日期 ${shownSnapshot.tradeDate ?? '未记录'}`
-  const followStatus = snapshot.updateFailed ? '更新失败' : !cells.length ? '暂无可绘数据'
+  const followStatus = archive ? '历史快照' : snapshot.updateFailed ? '更新失败' : !cells.length ? '暂无可绘数据'
     : !snapshot.live ? (snapshot.marketOpen ? '盘中快照暂缺 · 日线数据' : '最近日终数据')
     : Number.isFinite(time) ? '盘中跟随' : '盘中时间未记录'
-  const anchor = frame && layout?.day === BEIJING_DATE.format(frame.time)
-    ? layout.cells : replay.frames[0]?.cells ?? displayed
+  const anchor = archive?.layout ?? (frame && layout?.day === BEIJING_DATE.format(frame.time)
+    ? layout.cells : replay.frames[0]?.cells ?? displayed)
   const blocks = useMemo(() => boardTerrain(displayed, anchor), [displayed, anchor])
-  const events = useMemo(() => boardReplayEvents(replay.frames), [replay.frames])
+  const isArchive = Boolean(archive)
+  const events = useMemo(() => boardReplayEvents(replay.frames, isArchive), [replay.frames, isArchive])
   const prior = replay.frames[replay.cursor - 1]
   const activeId = blocks.find(block => block.id === selectedId)?.id ?? blocks[0]?.id
-  const compareFrame = frame && prior && comparable(prior, frame)
+  const gap = archive && frame && prior && frame.time - prior.time > 1.5 * archive.intervalSeconds * 1000
+  const compareFrame = !gap && frame && prior && comparable(prior, frame)
     && (!replay.following || frame.time === shownTime) ? prior : undefined
   const reference = useMemo(() => {
     if (!showReference || !compareFrame) return undefined
@@ -164,7 +171,7 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
       description={`面积${metric === 'equal' ? '等权' : '按首帧成交额排布，缺额用最小占位'}。回放期间保留板块布局。涨在零线上方、跌在下方。高度随涨跌绝对值增加，大幅波动按固定曲线压缩，精确数值见详情。灰色薄片表示平盘或无涨跌数据。`}
       model={model}
       controls={
-        <FrameReplayControls replay={replay} count={replay.frames.length} frameTime={frameTime} followStatus={followStatus}
+        <FrameReplayControls replay={replay} archived={isArchive} count={replay.frames.length} frameTime={frameTime} followStatus={followStatus}
           followTone={snapshot.updateFailed || (snapshot.marketOpen && !snapshot.live) ? 'warning'
             : followStatus === '盘中跟随' ? 'success' : 'neutral'}
           currentIsFrame={replay.following ? frame?.time === shownTime : Boolean(frame)}>
@@ -173,8 +180,10 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
             {shownSnapshot.live && ` · 盘中覆盖 ${shownSnapshot.liveCount}/${shownSnapshot.count}`}
           </span>
           <p className="w-full text-[12px] text-muted-foreground">
-            回放收录当前分类和面积模式下收到的盘中快照，最多 60 帧。
+            {archive ? `按实际采样回放（约每 ${archive.intervalSeconds / 60} 分钟），停采与午休时段留空。`
+              : '回放收录当前分类和面积模式下收到的盘中快照，最多 60 帧。'}
           </p>
+          {gap && <p className="w-full text-[12px] text-muted-foreground">与前帧之间有采样空档，前帧轮廓不可用。</p>}
           {events.length > 0 && (
             <div className="w-full space-y-1">
               <p className="text-[12px] font-medium text-foreground">异动关键帧</p>
@@ -220,7 +229,8 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
                 本帧变化 {reference.delta > 0 ? '+' : ''}{safeFixed(reference.delta, 2)} 个百分点。
               </p>
             ) : <p className="text-[12px] text-muted-foreground">此板块两帧间缺少可比较的涨跌幅。</p>)}
-            <Button type="button" variant="outline" className="min-h-11" onClick={() => onOpen(id)}>查看成分股</Button>
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => onOpen(id, frame?.time)}>查看{archive ? '当前' : ''}成分股</Button>
+            {archive && frame && renderArchiveActions?.(id, frame.time, cell)}
           </div>
         )
       }}

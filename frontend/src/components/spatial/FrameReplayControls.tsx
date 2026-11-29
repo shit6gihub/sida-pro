@@ -6,7 +6,7 @@ import type { useFrameReplay } from './use-frame-replay'
 type ReplayControls = Omit<ReturnType<typeof useFrameReplay<unknown>>, 'frames'>
 
 export default function FrameReplayControls({
-  replay, count, frameTime, followStatus, followTone = 'neutral', currentIsFrame = true, children,
+  replay, count, frameTime, followStatus, followTone = 'neutral', currentIsFrame = true, archived = false, children,
 }: {
   replay: ReplayControls
   count: number
@@ -14,6 +14,7 @@ export default function FrameReplayControls({
   followStatus: string
   followTone?: 'neutral' | 'success' | 'warning'
   currentIsFrame?: boolean
+  archived?: boolean
   children?: ReactNode
 }) {
   const timeline = useId()
@@ -25,12 +26,14 @@ export default function FrameReplayControls({
         <StatusChip tone={replay.following ? followTone : 'info'}>
           {replay.following ? followStatus : replay.playing ? '正在回放' : '回放已暂停'}
         </StatusChip>
-        {replay.following ? (
+        {archived && !replay.following ? (
+          <Button type="button" variant="outline" className="min-h-11" onClick={replay.follow}>本页末帧</Button>
+        ) : !archived && (replay.following ? (
           <Button type="button" variant="outline" className="min-h-11" disabled={!showFrame}
             onClick={() => replay.seek(replay.cursor)}>暂停跟随</Button>
         ) : (
           <Button type="button" variant="outline" className="min-h-11" onClick={replay.follow}>跟随最新</Button>
-        )}
+        ))}
         <Button type="button" variant="outline" className="min-h-11" disabled={count < 2} onClick={replay.togglePlay}>
           {replay.playing ? '暂停回放' : '播放回放'}
         </Button>

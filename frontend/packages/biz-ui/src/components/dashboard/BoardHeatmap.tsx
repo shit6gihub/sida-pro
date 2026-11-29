@@ -208,7 +208,7 @@ function applyLabelTiers(chart: EChartsType, cells: TreemapCell[]) {
   } as never)
 }
 
-function buildPalette(): HeatPalette {
+export function buildPalette(): HeatPalette {
   const sc = readStockColors()
   return {
     up: sc.up,

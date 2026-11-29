@@ -144,8 +144,8 @@ def _upsert_snapshots(conn, trade_date: str, ts: datetime, rows: list[dict]) -> 
             conn.execute(
                 text(
                     "INSERT INTO board_anomaly_snapshots "
-                    "(trade_date, ts, block_code, board_type, price, change_pct, amount, fund_net) "
-                    "VALUES (:d, :ts, :code, :bt, :px, :chg, :amt, :fund) "
+                    "(trade_date, ts, block_code, board_type, price, change_pct, amount, fund_net, name) "
+                    "VALUES (:d, :ts, :code, :bt, :px, :chg, :amt, :fund, :name) "
                     "ON CONFLICT (ts, block_code) DO NOTHING"
                 ),
                 {
@@ -154,6 +154,7 @@ def _upsert_snapshots(conn, trade_date: str, ts: datetime, rows: list[dict]) -> 
                     "code": row["block_code"],
                     "bt": row.get("board_type") or "",
                     "px": _f(row.get("price")),
+                    "name": str(row.get("name") or "")[:64] or None,
                     "chg": _f(row.get("change_pct")),
                     "amt": _f(row.get("amount")),
                     "fund": _f(row.get("fund_net")),
