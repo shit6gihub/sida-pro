@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { LineSegments, Mesh } from 'three'
 import type { ReplayTreeResp, SystemStatusSnapshot } from '@sida/api'
 import { boardReplayEvents, boardTerrain } from '@/pages/BoardTerrain'
 import { ladderModel } from '@/pages/ReplayTreeSpatial'
@@ -6,9 +7,28 @@ import { orderbookBlocks } from '@/pages/workbench/tabs/OrderbookDepth'
 import { systemSpatialModel } from '@/components/system/SystemSpatial'
 import { spatialNeighbors } from './model'
 import { placeSceneLabels } from './scene-labels'
+import { createMarketStage } from './market-stage'
 import type { TreemapCell } from '@sida/biz-ui/lib/board-heatmap'
 
 describe('spatial market and system views', () => {
+  it('keeps the terrain baseline open below zero while keeping the depth platform', () => {
+    const terrain = createMarketStage('terrain')
+    const depth = createMarketStage('depth')
+    try {
+      expect(terrain.floorY).toBeUndefined()
+      const [baseline] = terrain.object.children
+      expect(terrain.object.children).toEqual([baseline])
+      expect(baseline).toBeInstanceOf(LineSegments)
+      const positions = (baseline as LineSegments).geometry.getAttribute('position')
+      expect(positions.count).toBe(8)
+      for (let i = 0; i < positions.count; i++) expect(positions.getY(i)).toBe(0)
+      expect(depth.object.children.some(child => child instanceof Mesh)).toBe(true)
+    } finally {
+      terrain.dispose()
+      depth.dispose()
+    }
+  })
+
   it('keeps the selected label visible ahead of overlapping labels and within the stage', () => {
     const placement = placeSceneLabels([
       { id: 'neighbor', x: 7, y: 20, width: 60, height: 20, priority: 1 },
