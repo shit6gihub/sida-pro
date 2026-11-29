@@ -7,7 +7,7 @@ import BoardArchive from './BoardArchive'
 import { navBackState } from '@/lib/nav-back'
 import { legacySymbolTarget } from '@/lib/navigation'
 
-export default function HeatmapPage() {
+export default function HeatmapPage({ mayCreateObservation = false }: { mayCreateObservation?: boolean } = {}) {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const archived = params.get('view') === 'archive'
@@ -41,7 +41,7 @@ export default function HeatmapPage() {
         </>}
       />
       <div className="analysis-section">
-        {archived ? <BoardArchive /> : <BoardHeatmap onOpenBoard={openBoard} renderSpatial={spatial ? (cells, metric, snapshot) => (
+        {archived ? <BoardArchive mayCreateObservation={mayCreateObservation} /> : <BoardHeatmap onOpenBoard={openBoard} renderSpatial={spatial ? (cells, metric, snapshot) => (
           <BoardTerrain key={`${snapshot.type}:${metric}`} cells={cells} metric={metric} snapshot={snapshot} onOpen={openBoard} />
         ) : undefined} />}
       </div>

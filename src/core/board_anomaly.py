@@ -343,7 +343,16 @@ def sample_once(
         history = _load_history(conn, td, now.replace(tzinfo=None))
         events = detect_events(live, history, now_ts=now_ts, progress=progress, baseline=baseline)
         rows = [{"block_code": c, **v} for c, v in live.items()]
-        n_snap = _upsert_snapshots(conn, td, now.replace(tzinfo=None), rows)
+        sample_time = now.replace(tzinfo=None)
+        n_snap = _upsert_snapshots(conn, td, sample_time, rows)
+        from src.core.session_validation import CLOSE_END, CLOSE_START, record_close_sample
+
+        if CLOSE_START <= sample_time.time() <= CLOSE_END:
+            try:
+                with conn.begin_nested():
+                    record_close_sample(conn, td, sample_time)
+            except Exception:
+                logger.exception("板块研究收盘窗口归档失败")
         n_ev = _insert_records(conn, td, now.replace(tzinfo=None), events)
         if n_ev:
             logger.info("板块异动: 本轮 %d 个板块命中, 落库 %d 条", len(events), n_ev)

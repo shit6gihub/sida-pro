@@ -9,7 +9,7 @@ import {
   WORKBENCH_PHASES, isoTradeDate, parseWorkbenchPhase, workbenchLink, workbenchResearchDate,
 } from '@/lib/session-workbench'
 
-function stageLinks(phase: MarketWorkbenchPhase, date?: string, completed?: string) {
+function stageLinks(phase: MarketWorkbenchPhase, date?: string, completed?: string, canValidate = false) {
   const research = date ? `${date} 交易日` : '所选交易日'
   const history = { name: '板块历史盘面', hint: '按采样时刻回看地形和异动', perm: 'view_heatmap',
     href: workbenchLink('/heatmap', phase, completed, { view: 'archive', ...(completed ? { date: completed } : {}) }) }
@@ -36,7 +36,7 @@ function stageLinks(phase: MarketWorkbenchPhase, date?: string, completed?: stri
     case 'premarket': return [reports, history, assistant]
     case 'auction': return [auction, ladder, assistant]
     case 'intraday': return [terrain, watch, assistant]
-    case 'after_hours': return [history, ladder, assistant]
+    case 'after_hours': return [history, ladder, ...(canValidate ? [{ name: '次日验证', hint: '对照已记录的观察条件', perm: 'view_heatmap', href: workbenchLink('/decision-ledger', phase, date) }] : []), assistant]
   }
 }
 
@@ -55,7 +55,7 @@ export default function MarketSessionWorkbench({ clock, stale = false, myPerms }
   const date = workbenchResearchDate(phase, clock ?? undefined)
   const completed = isoTradeDate(clock?.latest_completed_date)
   const clockTime = clock?.observed_at?.match(/T(\d{2}:\d{2})/)?.[1]
-  const links = stageLinks(phase, date, completed).filter(link => myPerms?.has(link.perm))
+  const links = stageLinks(phase, date, completed, myPerms?.has('view_quotes')).filter(link => myPerms?.has(link.perm))
 
   const change = (next?: string) => setParams(existing => {
     const updated = new URLSearchParams(existing)

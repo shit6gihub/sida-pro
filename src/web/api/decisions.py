@@ -1,9 +1,11 @@
-"""决策日志 API(B6, 2026-09-18) —— "信号 → 结果"的账, 只读。
+"""决策日志 API(B6, 2026-09-18) —— "信号 → 结果"的账。
 
-两个端点:
+信号日志只读端点:
 - `GET /api/decisions/stats` —— 按信号类型统计 T+1/3/5 命中率;
   **样本不足 (`n < min_sample`) 时不给命中率**, 返回 `insufficient=true`(页面显示"样本不足")。
 - `GET /api/decisions/log`    —— 最近的信号明细(含当时价格/上下文快照与回填状态)。
+
+个人研究观察使用独立子路由 /research-observations。
 
 口径: 缺价格 / 未回填一律 NULL(不补 0), 平盘记未命中 —— 本端点只透传, 不在 API 层做任何推算。
 """
@@ -14,11 +16,13 @@ import logging
 from fastapi import APIRouter, Depends, Query
 
 from src.web.api.auth import get_current_user
+from src.web.api.session_validation import router as research_router
 from src.web.models import User
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["decisions"])
+router.include_router(research_router)
 
 
 @router.get("/stats")
