@@ -13,6 +13,8 @@ function stageLinks(phase: MarketWorkbenchPhase, date?: string, completed?: stri
   const research = date ? `${date} 交易日` : '所选交易日'
   const history = { name: '板块历史盘面', hint: '按采样时刻回看地形和异动', perm: 'view_heatmap',
     href: workbenchLink('/heatmap', phase, completed, { view: 'archive', ...(completed ? { date: completed } : {}) }) }
+  const rotation = { name: '板块轮动回放', hint: '比较多日收盘样本的排名变化', perm: 'view_heatmap',
+    href: workbenchLink('/heatmap', phase, completed, { view: 'rotation', ...(completed ? { end: completed } : {}) }) }
   const ladder = { name: '连板晋级树', hint: '查看交易日日终梯队', perm: 'view_quotes',
     href: workbenchLink('/replay-tree', phase, completed, completed ? { date: completed } : undefined) }
   const auction = { name: '集合竞价', hint: '查看金额、量比和撤单结构', perm: 'view_opportunities',
@@ -36,7 +38,7 @@ function stageLinks(phase: MarketWorkbenchPhase, date?: string, completed?: stri
     case 'premarket': return [reports, history, assistant]
     case 'auction': return [auction, ladder, assistant]
     case 'intraday': return [terrain, watch, assistant]
-    case 'after_hours': return [history, ladder, ...(canValidate ? [{ name: '次日验证', hint: '对照已记录的观察条件', perm: 'view_heatmap', href: workbenchLink('/decision-ledger', phase, date) }] : []), assistant]
+    case 'after_hours': return [history, rotation, ladder, ...(canValidate ? [{ name: '次日验证', hint: '对照已记录的观察条件', perm: 'view_heatmap', href: workbenchLink('/decision-ledger', phase, date) }] : []), assistant]
   }
 }
 

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Button } from '@sida/base-ui/components/ui/button'
 import { Input } from '@sida/base-ui/components/ui/input'
 import { StatusChip } from '@sida/base-ui/components/ui/status-chip'
+import { boardRotationPath } from '@/lib/board-rotation-replay'
 import { safeFixed, safeMoneyUnsigned } from '@/lib/format'
 import {
   beijingTime, changeText, conditionText, observationApi, observationDraft, observationSnapshotLink,
@@ -146,7 +147,12 @@ function ObservationResult({ detail }: { detail: ObservationDetail }) {
         </div>}
       </dl>
       <p className="text-[12px] text-muted-foreground">收盘窗口为北京时间 15:00–15:05。各板块取窗口内最后一个有效样本，参与排名的板块数见分母。</p>
-      <Button asChild variant="ghost" className="min-h-11"><Link to={observationSnapshotLink(record)}>打开原始快照</Link></Button>
+      <div className="flex flex-wrap gap-2">
+        <Button asChild variant="ghost" className="min-h-11"><Link to={observationSnapshotLink(record)}>打开原始快照</Link></Button>
+        <Button asChild variant="ghost" className="min-h-11">
+          <Link to={boardRotationPath(record.board_type, outcome.status === 'pending' ? record.trade_date : outcome.target_date, record.block_code)}>查看板块轮动</Link>
+        </Button>
+      </div>
       <HistoryMatches key={record.id} id={record.id} />
     </div>
   )
