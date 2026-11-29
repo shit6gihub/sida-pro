@@ -100,6 +100,9 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   const cursor = new Vector2()
   const ray = new Raycaster()
   const point = new Vector3()
+  const terrainCorner = new Vector3()
+  const terrainWidth = new Vector3()
+  const terrainDepth = new Vector3()
   const to = new Vector3()
   const aim = new Vector3()
   const bounds = new Box3()
@@ -144,6 +147,16 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     } else {
       outline.setFromObject(mesh)
     }
+  }
+
+  function terrainFootprint(mesh: Mesh) {
+    const x = mesh.position.x - mesh.scale.x / 2
+    const z = mesh.position.z - mesh.scale.z / 2
+    const y = mesh.position.y + mesh.scale.y / 2
+    terrainCorner.set(x, y, z).project(camera)
+    terrainWidth.set(x + mesh.scale.x, y, z).project(camera).sub(terrainCorner)
+    terrainDepth.set(x, y, z + mesh.scale.z).project(camera).sub(terrainCorner)
+    return Math.abs(terrainWidth.x * terrainDepth.y - terrainWidth.y * terrainDepth.x) * width * height / 4
   }
 
   function render(now: number) {
@@ -194,15 +207,20 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       const { block, mesh } = item
       const selected = block.id === active
       const related = neighbors.has(block.id)
-      if (!selected && (highlight ? !related : cluster.size > 14 || (kind === 'terrain' && width < 400))) continue
+      if (!selected && kind !== 'terrain' && (highlight ? !related : cluster.size > 14)) continue
       point.copy(mesh.position)
       point.y += mesh.scale.y / 2 + (stage ? .36 : .25)
       point.project(camera)
       if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1 || Math.abs(point.z) > 1) continue
+      const footprint = kind === 'terrain' && !selected ? terrainFootprint(mesh) : 0
+      if (!selected && kind === 'terrain' && footprint < Math.max(170, item.width * 5)) continue
+      const priority = selected ? Infinity : kind === 'terrain' ? footprint
+        : related ? 1 : stage ? Math.min(.95, block.size[0] * block.size[2] / 45) : 0
       candidates.push({ id: block.id, width: item.width, height: item.height,
-        x: (point.x + 1) * width / 2, y: (1 - point.y) * height / 2, priority: selected ? 2 : related ? 1 : stage ? Math.min(.95, block.size[0] * block.size[2] / 45) : 0 })
+        x: (point.x + 1) * width / 2, y: (1 - point.y) * height / 2, priority })
     }
-    const placements = placeSceneLabels(candidates, width, height)
+    const labelLimit = kind === 'terrain' ? Math.max(3, Math.min(9, Math.floor(width / 105))) : Infinity
+    const placements = placeSceneLabels(candidates, width, height, labelLimit)
     for (const [id, { label }] of cluster) {
       const placement = placements.get(id)
       label.hidden = !placement

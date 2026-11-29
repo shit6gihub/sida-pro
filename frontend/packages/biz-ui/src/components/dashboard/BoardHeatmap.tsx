@@ -517,7 +517,7 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
           </select>
         </label>
         {/* L3-A: 色阶图例 —— 此前整页没有任何图例, 读者不知道「红多深=涨多少」「灰=平盘」 */}
-        <span className="hidden items-center gap-1 text-[12px] text-muted-foreground md:flex" aria-label="色阶图例">
+        {!renderSpatial && <span className="hidden items-center gap-1 text-[12px] text-muted-foreground md:flex" aria-label="色阶图例">
           {[-3, -1.5, 1.5, 3].map((v) => (
             <span
               key={v}
@@ -527,7 +527,7 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
             />
           ))}
           <span className="ml-1 whitespace-nowrap">-3% → +3%，灰=平盘</span>
-        </span>
+        </span>}
         <div className="ml-auto flex items-center gap-2">
           {fresh && sourceLabel ? (
             <span className="rounded bg-s2 px-1.5 py-0.5 text-[12px] text-muted-foreground">

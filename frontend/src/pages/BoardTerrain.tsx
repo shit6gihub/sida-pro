@@ -35,7 +35,9 @@ export function boardTerrain(cells: readonly TreemapCell[]): SpatialBlock[] {
     if (group.length === 1) {
       const cell = group[0]
       const pct = safeNum(cell.changePct)
-      const height = Math.max(.085, Math.min(3, Math.abs(pct ?? 0)) * .67)
+      const magnitude = Math.abs(pct ?? 0)
+      // Fixed, monotone scale keeps successive frames comparable while leaving headroom for outliers.
+      const height = .085 + 1.925 * (magnitude / (magnitude + 5))
       result.push({
         id: cell.blockCode, label: cell.name,
         center: [area.x + area.w / 2, pct != null && pct < 0 ? -height / 2 : height / 2, area.z + area.d / 2],
@@ -97,7 +99,7 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
       animateUpdates
       marketStage="terrain"
       title="板块 3D 地形"
-      description={`面积${metric === 'equal' ? '等权' : '表示成交额，个别缺额用最小占位'}。以零涨跌为基准，涨在上、跌在下，立体高度按 ±3% 截断。灰色薄片表示平盘或涨跌缺失。`}
+      description={`面积${metric === 'equal' ? '等权' : '表示成交额，个别缺额用最小占位'}。涨在零线上方、跌在下方。高度随涨跌绝对值增加，大幅波动按固定曲线压缩，精确数值见详情。灰色薄片表示平盘或无涨跌数据。`}
       model={model}
       controls={
         <FrameReplayControls replay={replay} count={replay.frames.length} frameTime={frameTime} followStatus={followStatus}

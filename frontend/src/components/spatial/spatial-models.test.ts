@@ -20,6 +20,15 @@ describe('spatial market and system views', () => {
     expect(placement.get('clear')).toEqual({ x: 140, y: 40 })
   })
 
+  it('keeps the selected label ahead of large tiles when the viewport has a finite label budget', () => {
+    const placement = placeSceneLabels([
+      { id: 'small', x: 60, y: 20, width: 52, height: 20, priority: 400 },
+      { id: 'large', x: 135, y: 20, width: 54, height: 20, priority: 800 },
+      { id: 'selected', x: 210, y: 20, width: 60, height: 20, priority: Infinity },
+    ], 260, 72, 2)
+    expect([...placement.keys()]).toEqual(['selected', 'large'])
+  })
+
   it('collects direct incident edges in both directions without treating a second hop as adjacent', () => {
     const block = (id: string) => ({ id, label: id, center: [0, 0, 0] as const, size: [1, 1, 1] as const, tone: 'primary' as const })
     const model = {
@@ -45,8 +54,18 @@ describe('spatial market and system views', () => {
     const area = (block: typeof up) => block.size[0] * block.size[2]
     expect(area(up) / area(down)).toBeCloseTo(3)
     expect(down.center[1]).toBeLessThan(0)
-    expect(down.size[1]).toBeCloseTo(3 * .67)
+    expect(down.size[1]).toBeGreaterThan(up.size[1])
     expect(missing.tone).toBe('muted')
+  })
+
+  it('preserves height ordering beyond 3% across isolated snapshots, with the same scale for both signs', () => {
+    const build = (changePct: number) => boardTerrain([{ blockCode: 'a', name: 'A', value: 1, changePct }] as TreemapCell[])[0]
+    const magnitudes = [0, 1, 3, 7, 15, 30, 100]
+    const heights = magnitudes.map(pct => build(pct).size[1])
+    expect(heights.every((height, index) => index === 0 || height > heights[index - 1])).toBe(true)
+    expect(heights[heights.length - 1]).toBeLessThan(2.01)
+    expect(build(-15).center[1]).toBe(-build(15).center[1])
+    expect(build(-15).size[1]).toBe(build(15).size[1])
   })
 
   it('retains zero depth and separates simultaneous sides at the same price', () => {
