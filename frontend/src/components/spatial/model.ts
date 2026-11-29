@@ -8,6 +8,7 @@ export interface SpatialBlock {
   center: Point3
   size: Point3
   tone: SpatialTone
+  historical?: boolean
 }
 
 export interface SpatialConnection {

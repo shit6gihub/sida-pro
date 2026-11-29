@@ -1,11 +1,13 @@
 import {
   AmbientLight, Box3, BoxGeometry, BoxHelper, BufferGeometry, Color, DirectionalLight,
-  GridHelper, Group, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial,
-  PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
+  GridHelper, Group, HemisphereLight, LineBasicMaterial, LineLoop, LineSegments, Mesh, MeshStandardMaterial,
+  PerspectiveCamera, Raycaster, Scene, Spherical, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { spatialNeighbors, type SpatialBlock, type SpatialModel, type SpatialTone } from './model'
 import { placeSceneLabels, type SceneLabel } from './scene-labels'
+import { createMarketStage, type MarketStage } from './market-stage'
 
 export interface SpatialScene {
   draw: (model: SpatialModel, selected: string, highlight: boolean, animateUpdates: boolean) => void
@@ -20,6 +22,8 @@ interface BarMotion {
   toPosition: Vector3
   fromScale: Vector3
   toScale: Vector3
+  previousTone?: SpatialTone
+  tone: SpatialTone
 }
 
 const tones: Record<SpatialTone, string> = {
@@ -36,7 +40,7 @@ function themeColor(style: CSSStyleDeclaration, name: string, fallback: string) 
   return new Color(raw || '#72809a')
 }
 
-export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void, unavailable: () => void): SpatialScene {
+export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void, unavailable: () => void, kind?: MarketStage): SpatialScene {
   const canvas = document.createElement('canvas')
   const context = canvas.getContext('webgl2', { antialias: true, alpha: false })
   if (!context) throw new Error('WebGL 2 unavailable')
@@ -50,10 +54,15 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   const camera = new PerspectiveCamera(39, 1, .08, 300)
   const controls = new OrbitControls(camera, canvas)
   controls.enablePan = false
+  const motions = matchMedia('(prefers-reduced-motion: reduce)')
+  controls.enableDamping = Boolean(kind) && !motions.matches
+  controls.dampingFactor = .16
+  controls.zoomSpeed = kind ? .85 : 1
   controls.minDistance = .9
   controls.maxDistance = 125
   controls.maxPolarAngle = Math.PI * .86
-  const heading = new Vector3(.31, .95, 1).normalize()
+  const heading = (kind === 'terrain' ? new Vector3(.36, 1.18, 1)
+    : kind === 'depth' ? new Vector3(.44, .82, 1) : new Vector3(.31, .95, 1)).normalize()
   const cameraRight = new Vector3(heading.z, 0, -heading.x).normalize()
   const cameraUp = heading.clone().cross(cameraRight).normalize()
   const light = new DirectionalLight(0xffffff, 2)
@@ -67,10 +76,24 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   outline.visible = false
   outline.material.depthTest = false
   outline.renderOrder = 2
-  scene.add(content, links, grid, outline, light, new AmbientLight(0xffffff, 1.35))
-  const geometry = new BoxGeometry()
+  const stage = kind && createMarketStage(kind)
+  const rim = new LineLoop(new BufferGeometry().setFromPoints([
+    [-.40, .5, -.47], [.40, .5, -.47], [.47, .5, -.40], [.47, .5, .40],
+    [.40, .5, .47], [-.40, .5, .47], [-.47, .5, .40], [-.47, .5, -.40],
+  ].map(([x, y, z]) => new Vector3(x, y, z))), new LineBasicMaterial())
+  rim.visible = false
+  scene.add(content, links, stage ? stage.object : grid, outline, rim, light)
+  if (stage) {
+    const fill = new DirectionalLight(0xffffff, .9)
+    fill.position.set(7, 3, -6)
+    scene.add(fill, new HemisphereLight(0xffffff, 0x9daacc, 1.15))
+  } else {
+    scene.add(new AmbientLight(0xffffff, 1.35))
+  }
+  const geometry = kind ? new RoundedBoxGeometry(1, 1, 1, 2, .085) : new BoxGeometry()
   const names = Object.keys(tones) as SpatialTone[]
-  const surfaces = new Map(names.map(tone => [tone, new MeshStandardMaterial({ roughness: .68 })]))
+  const surfaces = new Map(names.map(tone => [tone, new MeshStandardMaterial({ roughness: kind ? .43 : .68, metalness: kind ? .08 : 0 })]))
+  const historicalSurfaces = new Map((kind === 'depth' ? names : []).map(tone => [tone, new MeshStandardMaterial({ roughness: .63, metalness: .04 })]))
   const strokes = new Map(names.map(tone => [tone, new LineBasicMaterial()]))
   const contextSurface = new MeshStandardMaterial({ roughness: .68 })
   const contextStroke = new LineBasicMaterial()
@@ -80,7 +103,10 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   const to = new Vector3()
   const aim = new Vector3()
   const bounds = new Box3()
-  const motions = matchMedia('(prefers-reduced-motion: reduce)')
+  const cameraOffset = new Spherical()
+  const orbitAngles = new Spherical()
+  const orbitTarget = new Spherical()
+  const nextOffset = new Vector3()
   let width = 1
   let height = 1
   let frame = 0
@@ -93,7 +119,10 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   let cluster = new Map<string, {
     block: SpatialBlock; mesh: Mesh; label: HTMLSpanElement; width: number; height: number
   }>()
-  let transition: { started: number; origin: Vector3; target: Vector3 } | undefined
+  let transition: {
+    started: number; origin: Vector3; target: Vector3; duration: number
+    fromOrbit?: Spherical; toOrbit?: Spherical
+  } | undefined
   let dataMotion: {
     started: number
     bars: BarMotion[]
@@ -103,26 +132,59 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     if (!disposed && !frame) frame = requestAnimationFrame(render)
   }
 
+  function updateSelection() {
+    const mesh = cluster.get(active)?.mesh
+    outline.visible = !stage && Boolean(mesh)
+    rim.visible = Boolean(stage && mesh)
+    if (!mesh) return
+    if (stage) {
+      rim.position.copy(mesh.position)
+      rim.position.y += .009
+      rim.scale.copy(mesh.scale)
+    } else {
+      outline.setFromObject(mesh)
+    }
+  }
+
   function render(now: number) {
     frame = 0
     if (transition) {
-      const p = Math.min(1, Math.max(0, (now - transition.started) / 320))
-      const t = 1 - Math.pow(1 - p, 3)
-      camera.position.lerpVectors(transition.origin, to, t)
+      const p = motions.matches ? 1 : Math.min(1, Math.max(0, (now - transition.started) / transition.duration))
+      const t = 1 - (1 - p) ** 3
       controls.target.lerpVectors(transition.target, aim, t)
+      const { fromOrbit, toOrbit } = transition
+      if (fromOrbit && toOrbit) {
+        cameraOffset.set(
+          fromOrbit.radius * (toOrbit.radius / fromOrbit.radius) ** t,
+          fromOrbit.phi + (toOrbit.phi - fromOrbit.phi) * t,
+          fromOrbit.theta + (toOrbit.theta - fromOrbit.theta) * t,
+        )
+        camera.position.copy(controls.target).add(nextOffset.setFromSpherical(cameraOffset))
+      } else {
+        camera.position.lerpVectors(transition.origin, to, t)
+      }
       controls.update()
       if (p < 1) schedule()
       else transition = undefined
+    } else if (controls.enableDamping) {
+      controls.update()
     }
     if (dataMotion) {
-      const progress = motions.matches ? 1 : Math.min(1, Math.max(0, (now - dataMotion.started) / 320))
+      const progress = motions.matches ? 1 : Math.min(1, Math.max(0, (now - dataMotion.started) / (stage ? 385 : 320)))
       const eased = 1 - (1 - progress) ** 3
       for (const bar of dataMotion.bars) {
         bar.mesh.position.lerpVectors(bar.fromPosition, bar.toPosition, eased)
         bar.mesh.scale.lerpVectors(bar.fromScale, bar.toScale, eased)
+        if (kind === 'terrain' && progress < 1 && Math.sign(bar.fromPosition.y) !== Math.sign(bar.toPosition.y)) {
+          bar.mesh.scale.y = Math.max(.012, Math.abs(bar.mesh.position.y) * 2)
+          const tone = bar.previousTone && Math.sign(bar.mesh.position.y) === Math.sign(bar.fromPosition.y)
+            ? bar.previousTone : bar.tone
+          bar.mesh.material = surfaces.get(tone) ?? contextSurface
+        } else if (kind === 'terrain') {
+          bar.mesh.material = surfaces.get(bar.tone) ?? contextSurface
+        }
       }
-      const selectedMesh = cluster.get(active)?.mesh
-      if (selectedMesh) outline.setFromObject(selectedMesh)
+      updateSelection()
       if (progress < 1) schedule()
       else dataMotion = undefined
     }
@@ -132,13 +194,13 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       const { block, mesh } = item
       const selected = block.id === active
       const related = neighbors.has(block.id)
-      if (!selected && (highlight ? !related : cluster.size > 14)) continue
+      if (!selected && (highlight ? !related : cluster.size > 14 || (kind === 'terrain' && width < 400))) continue
       point.copy(mesh.position)
-      point.y += mesh.scale.y / 2 + .25
+      point.y += mesh.scale.y / 2 + (stage ? .36 : .25)
       point.project(camera)
       if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1 || Math.abs(point.z) > 1) continue
       candidates.push({ id: block.id, width: item.width, height: item.height,
-        x: (point.x + 1) * width / 2, y: (1 - point.y) * height / 2, priority: selected ? 2 : related ? 1 : 0 })
+        x: (point.x + 1) * width / 2, y: (1 - point.y) * height / 2, priority: selected ? 2 : related ? 1 : stage ? Math.min(.95, block.size[0] * block.size[2] / 45) : 0 })
     }
     const placements = placeSceneLabels(candidates, width, height)
     for (const [id, { label }] of cluster) {
@@ -152,13 +214,17 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   }
 
   function frameView(focus = false, animate = false) {
-    const selected = cluster.get(active)?.mesh
+    const selected = cluster.get(active)
     if (focus && selected) {
-      bounds.setFromObject(selected)
+      if (stage) {
+        bounds.setFromCenterAndSize(point.set(...selected.block.center), nextOffset.set(...selected.block.size))
+      } else {
+        bounds.setFromObject(selected.mesh)
+      }
       if (highlight) {
         for (const id of neighbors) {
           const adjacent = cluster.get(id)?.mesh
-          if (adjacent && adjacent !== selected) bounds.expandByObject(adjacent)
+          if (adjacent && adjacent !== selected.mesh) bounds.expandByObject(adjacent)
         }
       }
     } else bounds.setFromObject(content)
@@ -169,16 +235,24 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       schedule()
       return
     }
+    if (stage && !focus) bounds.min.y = Math.min(bounds.min.y, stage.floorY - .18)
     bounds.getCenter(aim)
     const size = bounds.getSize(point)
     const halfExtent = (axis: Vector3) =>
       (Math.abs(axis.x) * size.x + Math.abs(axis.y) * size.y + Math.abs(axis.z) * size.z) / 2
     const aperture = Math.tan(camera.fov * Math.PI / 360)
     const radius = Math.max(3.5, halfExtent(heading)
-      + Math.max(halfExtent(cameraUp) / aperture, halfExtent(cameraRight) / (aperture * camera.aspect)) * (focus ? 1.35 : 1.20))
+      + Math.max(halfExtent(cameraUp) / aperture, halfExtent(cameraRight) / (aperture * camera.aspect)) * (focus ? 1.35 : stage ? 1.12 : 1.20))
     to.copy(aim).addScaledVector(heading, radius)
     if (animate && !motions.matches) {
-      transition = { started: performance.now(), origin: camera.position.clone(), target: controls.target.clone() }
+      const fromOrbit = stage ? orbitAngles.setFromVector3(nextOffset.copy(camera.position).sub(controls.target)) : undefined
+      const toOrbit = stage ? orbitTarget.setFromVector3(nextOffset.copy(to).sub(aim)) : undefined
+      if (fromOrbit && toOrbit) {
+        const delta = toOrbit.theta - fromOrbit.theta
+        toOrbit.theta = fromOrbit.theta + Math.atan2(Math.sin(delta), Math.cos(delta))
+      }
+      transition = { started: performance.now(), origin: camera.position.clone(), target: controls.target.clone(),
+        duration: stage ? 520 : 320, fromOrbit, toOrbit }
     } else {
       transition = undefined
       camera.position.copy(to)
@@ -205,10 +279,19 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     grid.material.color.copy(bg).lerp(ink, .07)
     contextSurface.color.copy(bg).lerp(ink, .19)
     contextStroke.color.copy(bg).lerp(ink, .11)
-    outline.material.color.copy(themeColor(style, '--primary', '--foreground'))
+    const accent = themeColor(style, '--primary', '--foreground')
+    outline.material.color.copy(accent)
+    rim.material.color.copy(accent)
+    stage && stage.theme(bg, ink, accent)
     for (const tone of names) {
       const color = themeColor(style, tones[tone], '--muted-foreground')
-      surfaces.get(tone)?.color.copy(color)
+      const material = surfaces.get(tone)
+      material?.color.copy(color)
+      if (kind && material) {
+        material.emissive.copy(color)
+        material.emissiveIntensity = .10
+      }
+      historicalSurfaces.get(tone)?.color.copy(color).lerp(bg, .58)
       strokes.get(tone)?.color.copy(color).lerp(bg, .28)
     }
     schedule()
@@ -224,6 +307,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   function updateModel(next: SpatialModel, animate: boolean) {
     const previous = cluster
     model = next
+    stage && stage.update(next)
     content.clear()
     labels.replaceChildren()
     cluster = new Map(next.blocks.map(block => {
@@ -234,7 +318,8 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       content.add(mesh)
       const label = document.createElement('span')
       label.textContent = block.caption ?? block.label
-      label.className = 'absolute max-w-[132px] -translate-x-1/2 -translate-y-1/2 truncate rounded bg-card px-1.5 py-0.5 text-[12px] text-foreground'
+      label.className = 'absolute max-w-[132px] -translate-x-1/2 -translate-y-1/2 truncate rounded bg-card text-[12px] text-foreground '
+        + (stage ? 'px-2 py-1 font-medium shadow-sm' : 'px-1.5 py-0.5')
       labels.append(label)
       label.dataset.node = block.id
       return [block.id, { block, mesh, label, width: 0, height: 0 }]
@@ -247,11 +332,14 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     if (animate) {
       const bars: BarMotion[] = []
       for (const [id, { mesh, block }] of cluster) {
-        const old = previous.get(id)?.mesh
-        const fromPosition = old?.position.clone() ?? mesh.position.clone().setY(Math.sign(block.center[1]) * .0125)
-        const fromScale = old?.scale.clone() ?? mesh.scale.clone().setY(.025)
+        const old = previous.get(id)
+        const fromPosition = old?.mesh.position.clone() ?? mesh.position.clone().setY(Math.sign(block.center[1]) * .0125)
+        const fromScale = old?.mesh.scale.clone() ?? mesh.scale.clone().setY(.025)
         if (fromPosition.equals(mesh.position) && fromScale.equals(mesh.scale)) continue
-        bars.push({ mesh, fromPosition, fromScale, toPosition: mesh.position.clone(), toScale: mesh.scale.clone() })
+        const previousTone = old && (old.mesh.material === surfaces.get(old.block.tone) ? old.block.tone
+          : Math.sign(fromPosition.y) > 0 ? 'up' : 'down')
+        bars.push({ mesh, fromPosition, fromScale, toPosition: mesh.position.clone(), toScale: mesh.scale.clone(),
+          previousTone, tone: block.tone })
         mesh.position.copy(fromPosition)
         mesh.scale.copy(fromScale)
       }
@@ -264,7 +352,8 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     cleanLinks()
     neighbors = highlight ? spatialNeighbors(next, active) : new Set()
     for (const [id, { block, mesh }] of cluster) {
-      mesh.material = (highlight && !neighbors.has(id) ? contextSurface : surfaces.get(block.tone)) ?? contextSurface
+      const palette = block.historical ? historicalSurfaces : surfaces
+      mesh.material = (highlight && !neighbors.has(id) ? contextSurface : palette.get(block.tone) ?? surfaces.get(block.tone)) ?? contextSurface
     }
     const batches = new Map<SpatialTone | 'context', Vector3[]>()
     for (const connection of next.connections ?? []) {
@@ -312,6 +401,11 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   canvas.addEventListener('webglcontextlost', lost)
   controls.addEventListener('change', schedule)
   controls.addEventListener('start', () => { transition = undefined })
+  const applyMotionPreference = () => {
+    controls.enableDamping = Boolean(kind) && !motions.matches
+    schedule()
+  }
+  motions.addEventListener('change', applyMotionPreference)
 
   const observer = new ResizeObserver(resize)
   observer.observe(host)
@@ -341,9 +435,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       if (changedModel || changedMode || (highlight && changedSelection)) updateConnections(next)
       const selectedNode = cluster.get(active)
       selectedNode?.label.classList.replace('text-foreground', 'text-primary')
-      const selectedMesh = selectedNode?.mesh
-      outline.visible = Boolean(selectedMesh)
-      if (selectedMesh) outline.setFromObject(selectedMesh)
+      updateSelection()
       if ((!preserveView && resized) || (cameraFocused && (changedMode || (changedSelection && (!preserveView || !changedModel))))) {
         frameView(cameraFocused, cameraFocused && !resized)
       }
@@ -365,8 +457,11 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       theme.disconnect()
       canvas.removeEventListener('webglcontextlost', lost)
       controls.dispose()
+      motions.removeEventListener('change', applyMotionPreference)
       cleanLinks()
-      for (const resource of [geometry, grid.geometry, grid.material, outline.geometry, outline.material, contextSurface, contextStroke, ...surfaces.values(), ...strokes.values()]) resource.dispose()
+      stage && stage.dispose()
+      for (const resource of [geometry, grid.geometry, grid.material, outline.geometry, outline.material, rim.geometry,
+        rim.material, contextSurface, contextStroke, ...surfaces.values(), ...historicalSurfaces.values(), ...strokes.values()]) resource.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()

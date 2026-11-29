@@ -52,6 +52,7 @@ export function orderbookBlocks(frames: readonly DepthFrame[], cursor: number) {
       center: [x + offset, height / 2, z],
       size: [slot, height, depth],
       tone: level.side === 'bid' ? 'primary' : 'warning',
+      historical: frame.ts !== end,
     }
     return { block, frame, level }
   }))
@@ -119,6 +120,7 @@ export default function OrderbookDepth({ symbol }: { symbol: string }) {
     <SpatialChart
       selectionScope={frame.ts}
       animateUpdates
+      marketStage="depth"
       title="盘口 3D 深度回放"
       description={`横向价位、纵深为时间、柱高为挂单量（手），零量显示薄片。蓝色买盘、琥珀色卖盘。数据来自已保存的滚动快照 · 来源 ${data.source ?? '未记录'}。`}
       model={model}

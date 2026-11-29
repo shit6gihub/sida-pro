@@ -1,8 +1,9 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react'
-import { Crosshair, Maximize } from 'lucide-react'
+import { Crosshair, Maximize, Square } from 'lucide-react'
 import { Button } from '@sida/base-ui/components/ui/button'
 import type { SpatialModel } from './model'
 import type { SpatialScene } from './spatial-scene'
+import type { MarketStage } from './market-stage'
 
 interface Props {
   title: string
@@ -12,10 +13,11 @@ interface Props {
   selectionScope?: string | number
   highlightConnections?: boolean
   animateUpdates?: boolean
+  marketStage?: MarketStage
   renderDetails: (id: string, select: (id: string) => void) => ReactNode
 }
 
-export default function SpatialChart({ title, description, model, controls, selectionScope, highlightConnections = false, animateUpdates = false, renderDetails }: Props) {
+export default function SpatialChart({ title, description, model, controls, selectionScope, highlightConnections = false, animateUpdates = false, marketStage, renderDetails }: Props) {
   const heading = useId()
   const host = useRef<HTMLDivElement>(null)
   const selector = useRef<HTMLSelectElement>(null)
@@ -43,7 +45,7 @@ export default function SpatialChart({ title, description, model, controls, sele
     }
     import('./spatial-scene').then(({ mountSpatialScene }) => {
       if (!current) return
-      mounted = mountSpatialScene(element, nextId => selectBlock(nextId), fallback)
+      mounted = mountSpatialScene(element, nextId => selectBlock(nextId), fallback, marketStage)
       renderer.current = mounted
       sync()
       setStatus('ready')
@@ -53,7 +55,7 @@ export default function SpatialChart({ title, description, model, controls, sele
       mounted?.dispose()
       renderer.current = null
     }
-  }, [])
+  }, [marketStage])
 
   useEffect(() => { sync() }, [model, id, highlightConnections, animateUpdates])
 
@@ -63,11 +65,25 @@ export default function SpatialChart({ title, description, model, controls, sele
         <h2 id={heading} className="text-[16px] font-semibold text-foreground">{title}</h2>
         <div className="mt-1 text-[12px] leading-relaxed text-muted-foreground">{description}</div>
       </div>
-      {controls}
+      {!marketStage && controls}
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(220px,0.46fr)]">
         <div className="min-w-0">
           <div hidden={status === 'fallback'} className="relative overflow-hidden rounded-lg bg-s2">
-            <div ref={host} aria-hidden="true" data-testid="spatial-stage" className="relative h-[260px] sm:h-[380px]" />
+            {marketStage && status === 'ready' && selected && (
+              <div className="relative z-[1] flex flex-wrap items-center gap-x-4 gap-y-1 px-3 pt-3 text-[12px] text-muted-foreground">
+                {marketStage === 'terrain' ? <>
+                  <span className="flex items-center gap-1.5"><Square aria-hidden="true" className="size-2 fill-current text-stock-up" />上涨</span>
+                  <span className="flex items-center gap-1.5"><Square aria-hidden="true" className="size-2 fill-current text-stock-down" />下跌</span>
+                  <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-px w-3 bg-muted-foreground" />零涨跌基准</span>
+                </> : <>
+                  <span className="flex items-center gap-1.5"><Square aria-hidden="true" className="size-2 fill-current text-primary" />买盘</span>
+                  <span className="flex items-center gap-1.5"><Square aria-hidden="true" className="size-2 fill-current text-role-opp" />卖盘</span>
+                  <span>前排为当前帧</span>
+                </>}
+              </div>
+            )}
+            <div ref={host} aria-hidden="true" data-testid="spatial-stage"
+              className={marketStage ? 'relative h-[306px] sm:h-[432px]' : 'relative h-[260px] sm:h-[380px]'} />
             {status === 'loading' && <p role="status" className="pointer-events-none absolute inset-x-0 top-4 text-center text-[14px] text-muted-foreground">正在加载 3D 视图…</p>}
             {status === 'ready' && !selected && <p className="pointer-events-none absolute inset-x-0 top-4 text-center text-[14px] text-muted-foreground">当前范围没有可绘制记录</p>}
           </div>
@@ -86,7 +102,8 @@ export default function SpatialChart({ title, description, model, controls, sele
             </div>
           )}
         </div>
-        <div className="min-w-0 self-start space-y-3 rounded-lg bg-s2 p-3 text-[14px]">
+        {marketStage && controls && <div className="min-w-0 lg:col-start-1 lg:row-start-2">{controls}</div>}
+        <div className={`min-w-0 self-start space-y-3 rounded-lg bg-s2 p-3 text-[14px]${marketStage ? ' lg:col-start-2 lg:row-start-1 lg:row-span-2' : ''}`}>
           {selected ? (
             <>
               <label className="block space-y-1 text-[12px] text-muted-foreground">

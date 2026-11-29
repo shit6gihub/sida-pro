@@ -95,6 +95,7 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
   return (
     <SpatialChart
       animateUpdates
+      marketStage="terrain"
       title="板块 3D 地形"
       description={`面积${metric === 'equal' ? '等权' : '表示成交额，个别缺额用最小占位'}。以零涨跌为基准，涨在上、跌在下，立体高度按 ±3% 截断。灰色薄片表示平盘或涨跌缺失。`}
       model={model}
