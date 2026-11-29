@@ -91,6 +91,18 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     scene.add(new AmbientLight(0xffffff, 1.35))
   }
   const geometry = kind ? new RoundedBoxGeometry(1, 1, 1, 2, .085) : new BoxGeometry()
+  const referenceGeometry = new BoxGeometry()
+  const referenceMaterial = new MeshStandardMaterial()
+  const referenceMesh = new Mesh(referenceGeometry, referenceMaterial)
+  const referenceOutline = new BoxHelper(referenceMesh)
+  referenceOutline.visible = false
+  referenceOutline.material.depthTest = false
+  referenceOutline.material.transparent = true
+  referenceOutline.material.depthWrite = false
+  referenceOutline.material.opacity = .72
+  referenceOutline.renderOrder = 1
+  scene.add(referenceOutline)
+
   const names = Object.keys(tones) as SpatialTone[]
   const surfaces = new Map(names.map(tone => [tone, new MeshStandardMaterial({ roughness: kind ? .43 : .68, metalness: kind ? .08 : 0 })]))
   const historicalSurfaces = new Map((kind === 'depth' ? names : []).map(tone => [tone, new MeshStandardMaterial({ roughness: .63, metalness: .04 })]))
@@ -236,6 +248,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     if (focus && selected) {
       if (stage) {
         bounds.setFromCenterAndSize(point.set(...selected.block.center), nextOffset.set(...selected.block.size))
+        if (referenceOutline.visible) bounds.expandByObject(referenceMesh)
       } else {
         bounds.setFromObject(selected.mesh)
       }
@@ -299,6 +312,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     contextStroke.color.copy(bg).lerp(ink, .11)
     const accent = themeColor(style, '--primary', '--foreground')
     outline.material.color.copy(accent)
+    referenceOutline.material.color.copy(ink)
     rim.material.color.copy(accent)
     stage && stage.theme(bg, ink, accent)
     for (const tone of names) {
@@ -436,7 +450,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
 
   return {
     draw(next, selected, emphasized, animateUpdates) {
-      const changedModel = next !== model
+      const changedModel = next.blocks !== model?.blocks || next.connections !== model?.connections
       const changedSelection = selected !== active
       const changedMode = emphasized !== highlight
       const resized = changedModel && (next.blocks.length !== model?.blocks.length
@@ -454,6 +468,13 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       const selectedNode = cluster.get(active)
       selectedNode?.label.classList.replace('text-foreground', 'text-primary')
       updateSelection()
+      const reference = next.reference
+      referenceOutline.visible = Boolean(reference)
+      if (reference) {
+        referenceMesh.position.set(...reference.center)
+        referenceMesh.scale.set(...reference.size)
+        referenceOutline.setFromObject(referenceMesh)
+      }
       if ((!preserveView && resized) || (cameraFocused && (changedMode || (changedSelection && (!preserveView || !changedModel))))) {
         frameView(cameraFocused, cameraFocused && !resized)
       }
@@ -479,7 +500,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       cleanLinks()
       stage && stage.dispose()
       for (const resource of [geometry, grid.geometry, grid.material, outline.geometry, outline.material, rim.geometry,
-        rim.material, contextSurface, contextStroke, ...surfaces.values(), ...historicalSurfaces.values(), ...strokes.values()]) resource.dispose()
+        rim.material, referenceGeometry, referenceMaterial, referenceOutline.geometry, referenceOutline.material, contextSurface, contextStroke, ...surfaces.values(), ...historicalSurfaces.values(), ...strokes.values()]) resource.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()

@@ -20,6 +20,7 @@ export interface SpatialConnection {
 export interface SpatialModel {
   blocks: readonly SpatialBlock[]
   connections?: readonly SpatialConnection[]
+  reference?: SpatialBlock
 }
 
 /** Direct neighbors referenced by the provided graph, preserving its original direction. */

@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Button } from '@sida/base-ui/components/ui/button'
 import type { BoardSpatialSnapshot } from '@sida/biz-ui/components/dashboard/BoardHeatmap'
-import { formatHeatPct, type HeatAreaMetric, type TreemapCell } from '@sida/biz-ui/lib/board-heatmap'
-import { safeMoneyUnsigned, safeNum } from '@/lib/format'
+import { ANOMALY_LABEL, formatHeatPct, type HeatAreaMetric, type TreemapCell } from '@sida/biz-ui/lib/board-heatmap'
+import { safeFixed, safeMoneyUnsigned, safeNum } from '@/lib/format'
 import SpatialChart from '@/components/spatial/SpatialChart'
 import type { SpatialBlock } from '@/components/spatial/model'
 import FrameReplayControls from '@/components/spatial/FrameReplayControls'
@@ -27,13 +27,22 @@ function sourceName(source?: string) {
 
 interface Rect { x: number; z: number; w: number; d: number }
 
-export function boardTerrain(cells: readonly TreemapCell[]): SpatialBlock[] {
+function hasArea(cell: TreemapCell) {
+  return cell.value > 0 && Number.isFinite(cell.value)
+}
+
+export function boardTerrain(cells: readonly TreemapCell[], anchor = cells): SpatialBlock[] {
   const result: SpatialBlock[] = []
-  const sorted = cells.filter(cell => cell.value > 0 && Number.isFinite(cell.value)).sort((a, b) => b.value - a.value)
+  const current = new Map(cells.filter(hasArea).map(cell => [cell.blockCode, cell]))
+  const anchored = anchor.filter(hasArea)
+  const boardIds = new Set(anchored.map(cell => cell.blockCode))
+  const sorted = [...anchored, ...[...current.values()].filter(cell => !boardIds.has(cell.blockCode))]
+    .sort((a, b) => b.value - a.value || a.blockCode.localeCompare(b.blockCode))
   function pack(group: TreemapCell[], area: Rect) {
     if (!group.length) return
     if (group.length === 1) {
-      const cell = group[0]
+      const cell = current.get(group[0].blockCode)
+      if (!cell) return
       const pct = safeNum(cell.changePct)
       const magnitude = Math.abs(pct ?? 0)
       // Fixed, monotone scale keeps successive frames comparable while leaving headroom for outliers.
@@ -68,6 +77,30 @@ export function boardTerrain(cells: readonly TreemapCell[]): SpatialBlock[] {
   return result
 }
 
+function comparable(before: BoardFrame, after: BoardFrame) {
+  return Boolean(before.snapshot.source) && before.snapshot.source === after.snapshot.source
+    && BEIJING_DATE.format(before.time) === BEIJING_DATE.format(after.time)
+}
+
+export function boardReplayEvents(frames: readonly BoardFrame[]) {
+  return frames.flatMap((frame, index) => {
+    const prior = frames[index - 1]
+    if (!prior || !comparable(prior, frame)) return []
+    const previous = new Map(prior.cells.map(cell => [cell.blockCode, cell]))
+    return frame.cells.flatMap(cell => {
+      const before = previous.get(cell.blockCode)
+      const changes = cell.anomaly?.kinds.filter(kind => {
+        const priorValue = kind === 'heavy_volume' ? before?.volumeRatio : before?.speed
+        return safeNum(priorValue) != null && !before?.anomaly?.kinds.includes(kind)
+      })
+      return before && changes?.length ? [{
+        index, time: frame.time, id: cell.blockCode, name: cell.name,
+        label: changes.map(kind => ANOMALY_LABEL[kind]).join(' · '),
+      }] : []
+    })
+  }).reverse().slice(0, 8)
+}
+
 export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
   cells: readonly TreemapCell[]
   metric: HeatAreaMetric
@@ -75,10 +108,16 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
   onOpen: (id: string) => void
 }) {
   const [recorded, setRecorded] = useState<readonly BoardFrame[]>([])
+  const [layout, setLayout] = useState<{ day: string; cells: readonly TreemapCell[] }>()
+  const [selectedId, setSelectedId] = useState<string>()
+  const [focusRequest, setFocusRequest] = useState<{ id: string }>()
+  const [showReference, setShowReference] = useState(false)
   const time = cells.length && snapshot.live && !snapshot.updateFailed && snapshot.asOf ? Date.parse(snapshot.asOf) : NaN
   const previous = recorded[recorded.length - 1]
   if (Number.isFinite(time) && (!previous || time > previous.time)) {
-    const sameDay = previous && BEIJING_DATE.format(previous.time) === BEIJING_DATE.format(time)
+    const day = BEIJING_DATE.format(time)
+    const sameDay = previous && BEIJING_DATE.format(previous.time) === day
+    if (layout?.day !== day) setLayout({ day, cells })
     setRecorded([...(sameDay ? recorded.slice(-59) : []), { time, cells, snapshot }])
   }
 
@@ -93,13 +132,36 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
   const followStatus = snapshot.updateFailed ? '更新失败' : !cells.length ? '暂无可绘数据'
     : !snapshot.live ? (snapshot.marketOpen ? '盘中快照暂缺 · 日线数据' : '最近日终数据')
     : Number.isFinite(time) ? '盘中跟随' : '盘中时间未记录'
-  const model = useMemo(() => ({ blocks: boardTerrain(displayed) }), [displayed])
+  const anchor = frame && layout?.day === BEIJING_DATE.format(frame.time)
+    ? layout.cells : replay.frames[0]?.cells ?? displayed
+  const blocks = useMemo(() => boardTerrain(displayed, anchor), [displayed, anchor])
+  const events = useMemo(() => boardReplayEvents(replay.frames), [replay.frames])
+  const prior = replay.frames[replay.cursor - 1]
+  const activeId = blocks.find(block => block.id === selectedId)?.id ?? blocks[0]?.id
+  const compareFrame = frame && prior && comparable(prior, frame)
+    && (!replay.following || frame.time === shownTime) ? prior : undefined
+  const reference = useMemo(() => {
+    if (!showReference || !compareFrame) return undefined
+    const previous = compareFrame.cells.find(cell => cell.blockCode === activeId)
+    const current = displayed.find(cell => cell.blockCode === activeId)
+    const previousPct = safeNum(previous?.changePct)
+    const currentPct = safeNum(current?.changePct)
+    if (previousPct == null || currentPct == null) return undefined
+    const block = boardTerrain(compareFrame.cells, anchor).find(item => item.id === activeId)
+    if (!block) return undefined
+    const delta = currentPct - previousPct
+    return { block, delta: Math.abs(delta) < .005 ? 0 : delta, time: compareFrame.time, previousPct }
+  }, [activeId, anchor, compareFrame, displayed, showReference])
+  const model = useMemo(() => ({ blocks, reference: reference?.block }), [blocks, reference?.block])
   return (
     <SpatialChart
       animateUpdates
       marketStage="terrain"
+      selectedId={selectedId}
+      onSelect={setSelectedId}
+      focusRequest={focusRequest}
       title="板块 3D 地形"
-      description={`面积${metric === 'equal' ? '等权' : '表示成交额，个别缺额用最小占位'}。涨在零线上方、跌在下方。高度随涨跌绝对值增加，大幅波动按固定曲线压缩，精确数值见详情。灰色薄片表示平盘或无涨跌数据。`}
+      description={`面积${metric === 'equal' ? '等权' : '按首帧成交额排布，缺额用最小占位'}。回放期间保留板块布局。涨在零线上方、跌在下方。高度随涨跌绝对值增加，大幅波动按固定曲线压缩，精确数值见详情。灰色薄片表示平盘或无涨跌数据。`}
       model={model}
       controls={
         <FrameReplayControls replay={replay} count={replay.frames.length} frameTime={frameTime} followStatus={followStatus}
@@ -113,6 +175,29 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
           <p className="w-full text-[12px] text-muted-foreground">
             回放收录当前分类和面积模式下收到的盘中快照，最多 60 帧。
           </p>
+          {events.length > 0 && (
+            <div className="w-full space-y-1">
+              <p className="text-[12px] font-medium text-foreground">异动关键帧</p>
+              <div className="flex flex-wrap gap-1">
+                {events.map(event => (
+                  <Button key={`${event.time}:${event.id}`} type="button" variant="ghost" className="min-h-11"
+                    aria-pressed={!replay.following && replay.cursor === event.index && activeId === event.id}
+                    onClick={() => {
+                      replay.seek(event.index)
+                      setSelectedId(event.id)
+                      setShowReference(true)
+                      setFocusRequest({ id: event.id })
+                    }}>
+                    {BEIJING_TIME.format(event.time)} · {event.name} · {event.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+          {compareFrame && (
+            <Button type="button" variant="ghost" className="min-h-11" aria-pressed={showReference}
+              onClick={() => setShowReference(value => !value)}>叠加前一帧轮廓</Button>
+          )}
           {snapshot.updateFailed && <p role="status" className="w-full text-[12px] text-destructive">更新失败，保留上次响应。</p>}
           {replay.following && snapshot.missingVolume && <p role="status" className="w-full text-[12px] text-muted-foreground">
             当前快照缺少成交额。切换到「面积:等权」可查看涨跌分布。
@@ -129,6 +214,12 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen }: {
             <p>涨跌幅 {formatHeatPct(cell.changePct)}</p>
             <p>成交额 {volume}{volume !== '无数据' && '元'}</p>
             <p>数据日期 {cell.date || '未记录'}</p>
+            {showReference && compareFrame && (reference ? (
+              <p className="text-[12px] text-muted-foreground">
+                细线为 {BEIJING_TIME.format(reference.time)} 的前一帧，涨跌幅 {formatHeatPct(reference.previousPct)}，
+                本帧变化 {reference.delta > 0 ? '+' : ''}{safeFixed(reference.delta, 2)} 个百分点。
+              </p>
+            ) : <p className="text-[12px] text-muted-foreground">此板块两帧间缺少可比较的涨跌幅。</p>)}
             <Button type="button" variant="outline" className="min-h-11" onClick={() => onOpen(id)}>查看成分股</Button>
           </div>
         )
