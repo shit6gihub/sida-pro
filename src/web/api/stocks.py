@@ -107,7 +107,7 @@ def get_market_status():
     """获取各市场的交易状态"""
     from datetime import datetime
 
-    from src.core.trading_calendar import is_trading_day
+    from src.core.trading_calendar import cn_workbench_clock, is_trading_day
 
     result = []
     for market_code, market_def in MARKETS.items():
@@ -148,9 +148,16 @@ def get_market_status():
                     status = "break"
                     status_text = "午间休市"
 
+            workbench = None
+            if market_code == MarketCode.CN:
+                try:
+                    workbench = cn_workbench_clock(now)
+                except Exception:
+                    logger.warning("A 股工作台时段不可用", exc_info=True)
             result.append({
                 "code": market_code.value,
                 "name": market_def.name,
+                "workbench": workbench,
                 "status": status,
                 "status_text": status_text,
                 "is_trading": is_trading,

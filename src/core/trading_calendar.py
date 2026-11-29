@@ -354,6 +354,43 @@ def trading_day_anchor(d: date | datetime | str) -> date:
     return prev_trading_day(d)
 
 
+def cn_workbench_clock(now: datetime | None = None) -> dict[str, str]:
+    """Return A-share workbench phase and research dates from the exchange calendar."""
+    local = _cn_now(now)
+    today = local.date()
+    trade_day = trading_day_anchor(today)
+    clock = local.time()
+    auction_start, auction_result = _AUCTION_WINDOW
+    (open_morning, close_morning), (open_afternoon, close_afternoon) = _SESSIONS
+
+    if trade_day != today:
+        phase, label = "after_hours", "休市 · 回看最近交易日"
+    elif clock < auction_start:
+        phase, label = "premarket", "盘前准备"
+    elif clock < time(9, 20):
+        phase, label = "auction", "集合竞价 · 可撤单"
+    elif clock < auction_result:
+        phase, label = "auction", "集合竞价 · 不可撤单"
+    elif clock < open_morning:
+        phase, label = "auction", "竞价结果 · 等待开盘"
+    elif close_morning <= clock < open_afternoon:
+        phase, label = "intraday", "午间休市"
+    elif clock < close_afternoon:
+        phase, label = "intraday", "连续交易"
+    else:
+        phase, label = "after_hours", "已收盘"
+
+    # A completed session does not guarantee an individual source has published its daily data.
+    completed = trade_day if phase == "after_hours" else prev_trading_day(trade_day)
+    return {
+        "phase": phase,
+        "phase_text": label,
+        "trade_date": trade_day.isoformat(),
+        "latest_completed_date": completed.isoformat(),
+        "observed_at": local.isoformat(),
+    }
+
+
 def cache_day() -> str:
     """当前自然日 ISO 字符串(缓存/存档键用, Asia/Shanghai 日期)。
 

@@ -45,6 +45,11 @@ def test_market_status_has_independent_local_date_per_market():
     """每个市场的 local_date 必须是**该市场时区**的当天，且与 HH:MM 自洽。"""
     rows = {row["code"]: row for row in get_market_status()}
     assert {"CN", "HK", "US"} <= set(rows)
+    clock = rows["CN"]["workbench"]
+    assert clock["phase"] in {"premarket", "auction", "intraday", "after_hours"}
+    assert clock["latest_completed_date"] <= clock["trade_date"]
+    assert rows["HK"]["workbench"] is None
+    assert rows["US"]["workbench"] is None
 
     for code in ("CN", "HK", "US"):
         row = rows[code]

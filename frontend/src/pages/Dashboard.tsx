@@ -48,6 +48,7 @@ import FlashValue from '@sida/biz-ui/components/FlashValue'
 import SectionHeader from '@sida/biz-ui/components/SectionHeader'
 import ErrorBanner from '@/components/ErrorBanner'
 import MarketStatusPills from '@/components/MarketStatusPills'
+import MarketSessionWorkbench from '@/components/dashboard/MarketSessionWorkbench'
 import PageHeader from '@/components/PageHeader'
 import { StatusChip } from '@sida/base-ui/components/ui/status-chip'
 import DashboardCustomizer from '@/components/DashboardCustomizer'
@@ -204,7 +205,7 @@ const DiscoveryPanelMemo = memo(DiscoveryPanel)
  *  的队列/浏览器连接池。见 load() 内「错峰」注释。 */
 const SLOW_LANE_DELAY_MS = 1200
 
-export default function DashboardPage() {
+export default function DashboardPage({ myPerms }: { myPerms?: Set<string> | null } = {}) {
   const navigate = useNavigate()
   const { t } = useI18n()
   const [loading, setLoading] = useState(true)
@@ -230,6 +231,7 @@ export default function DashboardPage() {
   const [watchSymbols, setWatchSymbols] = useState<Set<string>>(new Set())
   void watchSymbols // v0.4.7: 简报移除后暂无读值场景, setter 仍用于快捷加自选
   const [marketStatus, setMarketStatus] = useState<DashboardMarketStatus[]>([])
+  const [marketStatusStale, setMarketStatusStale] = useState(false)
   // 盘前/盘后分析(入口扶正 2026-10-23): 首页速览改挂今日分析, 底稿归档留在 /reports
   // 独立非阻塞加载: 首屏(loading 翻 false)之后才取数, 绝不与首帧请求抢连接/队列
   const [premarket, setPremarket] = useState<PremarketTodayResponse | null>(null)
@@ -384,6 +386,7 @@ export default function DashboardPage() {
     if (dg.status === 'fulfilled') { setDiag(dg.value); setDiagState('ready') } else setDiagState('error')
     if (ht.status === 'fulfilled') { setAlertHits(ht.value); setAlertsState('ready') } else setAlertsState('error')
     if (td.status === 'fulfilled') setTodos(td.value.todos || [])
+    setMarketStatusStale(ms.status === 'rejected')
     if (ms.status === 'fulfilled') setMarketStatus(ms.value)
     if ([sc, ov, dg, ht, td, ms].some((r) => r.status === 'rejected')) {
       // 2026-08-17: 显示具体哪个接口失败(快车道 6 个接口任意失败)
@@ -821,6 +824,9 @@ export default function DashboardPage() {
       {/* 核心接口失败横幅:失败≠空态,给出重试入口 */}
       {/* 2026-08-17: 数据源失败显式标识 — ErrorBanner 组件,展示具体哪个源挂了 */}
       <ErrorBanner errors={sourceErrors} onDismiss={(id) => setSourceErrors(prev => prev.filter(e => e.id !== id))} retryAll={load} />
+
+      <MarketSessionWorkbench clock={marketStatus.find(item => item.code === 'CN')?.workbench}
+        stale={marketStatusStale} myPerms={myPerms} />
 
       {/* A1 看板定制: main 区(全宽纵列) flex 容器 — style.order 实现分区内排序 */}
       <div className="flex flex-col gap-4">

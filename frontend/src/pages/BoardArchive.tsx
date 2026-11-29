@@ -25,8 +25,13 @@ interface BoardArchiveResponse {
   frames: { at: string; items: ReplayItem[] }[]
 }
 
-export function boardArchivePath(type: string, date: string, metric: string, time: number, id: string) {
-  return `/heatmap?${new URLSearchParams({ view: 'archive', type, date, metric, at: new Date(time).toISOString(), board: id })}`
+export function boardArchivePath(type: string, date: string, metric: string, time: number, id: string, context?: URLSearchParams) {
+  const query = new URLSearchParams({ view: 'archive', type, date, metric, at: new Date(time).toISOString(), board: id })
+  for (const key of ['workbenchStage', 'workbenchDate']) {
+    const value = context?.get(key)
+    if (value) query.set(key, value)
+  }
+  return `/heatmap?${query}`
 }
 
 function snapshotFor(data: BoardArchiveResponse, count: number, missingVolume: boolean): BoardSpatialSnapshot {
@@ -86,7 +91,7 @@ export default function BoardArchive() {
     Object.entries(patch).forEach(([name, value]) => value ? next.set(name, value) : next.delete(name))
     setParams(next, { replace: true })
   }
-  const returnState = (id: string, time: number) => navBackState(boardArchivePath(type, date, metric, time, id), '板块历史回放')
+  const returnState = (id: string, time: number) => navBackState(boardArchivePath(type, date, metric, time, id, params), '板块历史回放')
   const inputClass = 'mt-1 block min-h-11 w-full rounded-md border border-input bg-card px-2 text-[14px] text-foreground'
   return (
     <div className="space-y-3">
