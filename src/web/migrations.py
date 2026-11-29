@@ -7529,6 +7529,10 @@ CREATE TABLE IF NOT EXISTS national_team_holdings (
 
 def _m253_board_replay_snapshot_name(conn: Connection) -> None:
     """Keep the sampled board name available even when the quote gateway is offline."""
+    # 表由 m246 建；基线库/裁剪过的库可能没有这张表，此时无列可加，直接跳过
+    # (否则 ALTER TABLE 会以 "no such table" 中断整个启动迁移)。
+    if not _has_table(conn, "board_anomaly_snapshots"):
+        return
     if not _has_column(conn, "board_anomaly_snapshots", "name"):
         conn.execute(text("ALTER TABLE board_anomaly_snapshots ADD COLUMN name VARCHAR(64)"))
     conn.execute(text(
