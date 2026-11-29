@@ -91,6 +91,18 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     scene.add(new AmbientLight(0xffffff, 1.35))
   }
   const geometry = kind ? new RoundedBoxGeometry(1, 1, 1, 2, .085) : new BoxGeometry()
+  const referenceGeometry = new BoxGeometry()
+  const referenceMaterial = new MeshStandardMaterial()
+  const referenceMesh = new Mesh(referenceGeometry, referenceMaterial)
+  const referenceOutline = new BoxHelper(referenceMesh)
+  referenceOutline.visible = false
+  referenceOutline.material.depthTest = false
+  referenceOutline.material.transparent = true
+  referenceOutline.material.depthWrite = false
+  referenceOutline.material.opacity = .72
+  referenceOutline.renderOrder = 1
+  scene.add(referenceOutline)
+
   const names = Object.keys(tones) as SpatialTone[]
   const surfaces = new Map(names.map(tone => [tone, new MeshStandardMaterial({ roughness: kind ? .43 : .68, metalness: kind ? .08 : 0 })]))
   const historicalSurfaces = new Map((kind === 'depth' ? names : []).map(tone => [tone, new MeshStandardMaterial({ roughness: .63, metalness: .04 })]))
@@ -100,6 +112,9 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   const cursor = new Vector2()
   const ray = new Raycaster()
   const point = new Vector3()
+  const terrainCorner = new Vector3()
+  const terrainWidth = new Vector3()
+  const terrainDepth = new Vector3()
   const to = new Vector3()
   const aim = new Vector3()
   const bounds = new Box3()
@@ -144,6 +159,16 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     } else {
       outline.setFromObject(mesh)
     }
+  }
+
+  function terrainFootprint(mesh: Mesh) {
+    const x = mesh.position.x - mesh.scale.x / 2
+    const z = mesh.position.z - mesh.scale.z / 2
+    const y = mesh.position.y + mesh.scale.y / 2
+    terrainCorner.set(x, y, z).project(camera)
+    terrainWidth.set(x + mesh.scale.x, y, z).project(camera).sub(terrainCorner)
+    terrainDepth.set(x, y, z + mesh.scale.z).project(camera).sub(terrainCorner)
+    return Math.abs(terrainWidth.x * terrainDepth.y - terrainWidth.y * terrainDepth.x) * width * height / 4
   }
 
   function render(now: number) {
@@ -194,15 +219,20 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       const { block, mesh } = item
       const selected = block.id === active
       const related = neighbors.has(block.id)
-      if (!selected && (highlight ? !related : cluster.size > 14 || (kind === 'terrain' && width < 400))) continue
+      if (!selected && kind !== 'terrain' && (highlight ? !related : cluster.size > 14)) continue
       point.copy(mesh.position)
       point.y += mesh.scale.y / 2 + (stage ? .36 : .25)
       point.project(camera)
       if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1 || Math.abs(point.z) > 1) continue
+      const footprint = kind === 'terrain' && !selected ? terrainFootprint(mesh) : 0
+      if (!selected && kind === 'terrain' && footprint < Math.max(170, item.width * 5)) continue
+      const priority = selected ? Infinity : kind === 'terrain' ? footprint
+        : related ? 1 : stage ? Math.min(.95, block.size[0] * block.size[2] / 45) : 0
       candidates.push({ id: block.id, width: item.width, height: item.height,
-        x: (point.x + 1) * width / 2, y: (1 - point.y) * height / 2, priority: selected ? 2 : related ? 1 : stage ? Math.min(.95, block.size[0] * block.size[2] / 45) : 0 })
+        x: (point.x + 1) * width / 2, y: (1 - point.y) * height / 2, priority })
     }
-    const placements = placeSceneLabels(candidates, width, height)
+    const labelLimit = kind === 'terrain' ? Math.max(3, Math.min(9, Math.floor(width / 105))) : Infinity
+    const placements = placeSceneLabels(candidates, width, height, labelLimit)
     for (const [id, { label }] of cluster) {
       const placement = placements.get(id)
       label.hidden = !placement
@@ -218,6 +248,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     if (focus && selected) {
       if (stage) {
         bounds.setFromCenterAndSize(point.set(...selected.block.center), nextOffset.set(...selected.block.size))
+        if (referenceOutline.visible) bounds.expandByObject(referenceMesh)
       } else {
         bounds.setFromObject(selected.mesh)
       }
@@ -281,6 +312,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     contextStroke.color.copy(bg).lerp(ink, .11)
     const accent = themeColor(style, '--primary', '--foreground')
     outline.material.color.copy(accent)
+    referenceOutline.material.color.copy(ink)
     rim.material.color.copy(accent)
     stage && stage.theme(bg, ink, accent)
     for (const tone of names) {
@@ -418,7 +450,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
 
   return {
     draw(next, selected, emphasized, animateUpdates) {
-      const changedModel = next !== model
+      const changedModel = next.blocks !== model?.blocks || next.connections !== model?.connections
       const changedSelection = selected !== active
       const changedMode = emphasized !== highlight
       const resized = changedModel && (next.blocks.length !== model?.blocks.length
@@ -436,6 +468,13 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       const selectedNode = cluster.get(active)
       selectedNode?.label.classList.replace('text-foreground', 'text-primary')
       updateSelection()
+      const reference = next.reference
+      referenceOutline.visible = Boolean(reference)
+      if (reference) {
+        referenceMesh.position.set(...reference.center)
+        referenceMesh.scale.set(...reference.size)
+        referenceOutline.setFromObject(referenceMesh)
+      }
       if ((!preserveView && resized) || (cameraFocused && (changedMode || (changedSelection && (!preserveView || !changedModel))))) {
         frameView(cameraFocused, cameraFocused && !resized)
       }
@@ -461,7 +500,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       cleanLinks()
       stage && stage.dispose()
       for (const resource of [geometry, grid.geometry, grid.material, outline.geometry, outline.material, rim.geometry,
-        rim.material, contextSurface, contextStroke, ...surfaces.values(), ...historicalSurfaces.values(), ...strokes.values()]) resource.dispose()
+        rim.material, referenceGeometry, referenceMaterial, referenceOutline.geometry, referenceOutline.material, contextSurface, contextStroke, ...surfaces.values(), ...historicalSurfaces.values(), ...strokes.values()]) resource.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()

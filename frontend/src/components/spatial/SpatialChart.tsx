@@ -11,26 +11,41 @@ interface Props {
   model: SpatialModel
   controls?: ReactNode
   selectionScope?: string | number
+  selectedId?: string
+  onSelect?: (id: string) => void
+  focusRequest?: { id: string }
   highlightConnections?: boolean
   animateUpdates?: boolean
   marketStage?: MarketStage
   renderDetails: (id: string, select: (id: string) => void) => ReactNode
 }
 
-export default function SpatialChart({ title, description, model, controls, selectionScope, highlightConnections = false, animateUpdates = false, marketStage, renderDetails }: Props) {
+export default function SpatialChart({ title, description, model, controls, selectionScope, highlightConnections = false, animateUpdates = false, marketStage, selectedId, onSelect, focusRequest, renderDetails }: Props) {
   const heading = useId()
   const host = useRef<HTMLDivElement>(null)
   const selector = useRef<HTMLSelectElement>(null)
   const renderer = useRef<SpatialScene | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'fallback'>('loading')
+  const appliedFocus = useRef<Props['focusRequest']>(undefined)
   const [selection, setSelection] = useState<{ scope?: string | number; id: string }>()
-  const selected = model.blocks.find(item => selection?.scope === selectionScope && item.id === selection?.id) ?? model.blocks[0]
+  const requestedId = selectedId ?? (selection?.scope === selectionScope ? selection?.id : undefined)
+  const selected = model.blocks.find(item => item.id === requestedId) ?? model.blocks[0]
   const id = selected?.id ?? ''
   const sync = useEffectEvent(() => {
-    renderer.current?.draw(model, id, highlightConnections, animateUpdates)
+    const scene = renderer.current
+    if (!scene) return
+    scene.draw(model, id, highlightConnections, animateUpdates)
+    if (focusRequest && id === focusRequest.id && appliedFocus.current !== focusRequest) {
+      appliedFocus.current = focusRequest
+      scene.focus()
+    }
   })
 
-  const selectBlock = useEffectEvent((nextId: string) => setSelection({ scope: selectionScope, id: nextId }))
+  const select = (nextId: string) => {
+    setSelection({ scope: selectionScope, id: nextId })
+    onSelect?.(nextId)
+  }
+  const selectBlock = useEffectEvent(select)
 
   useEffect(() => {
     const element = host.current
@@ -57,7 +72,7 @@ export default function SpatialChart({ title, description, model, controls, sele
     }
   }, [marketStage])
 
-  useEffect(() => { sync() }, [model, id, highlightConnections, animateUpdates])
+  useEffect(() => { sync() }, [model, id, highlightConnections, animateUpdates, focusRequest])
 
   return (
     <section aria-labelledby={heading} className="card-surface min-w-0 space-y-3 rounded-lg bg-card p-3 sm:p-4">
@@ -108,12 +123,12 @@ export default function SpatialChart({ title, description, model, controls, sele
             <>
               <label className="block space-y-1 text-[12px] text-muted-foreground">
                 <span>查看项目</span>
-                <select ref={selector} className="min-h-11 w-full rounded-md border border-input bg-card px-2 text-[16px] text-foreground" value={id} onChange={event => setSelection({ scope: selectionScope, id: event.target.value })}>
+                <select ref={selector} className="min-h-11 w-full rounded-md border border-input bg-card px-2 text-[16px] text-foreground" value={id} onChange={event => select(event.target.value)}>
                   {model.blocks.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
                 </select>
               </label>
               <div aria-live="polite" className="min-w-0 break-words">{renderDetails(id, nextId => {
-                setSelection({ scope: selectionScope, id: nextId })
+                select(nextId)
                 selector.current?.focus({ preventScroll: true })
               })}</div>
             </>

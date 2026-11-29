@@ -16,7 +16,7 @@ export default function HeatmapPage() {
     <div className="page-container sida-page-enter space-y-4">
       <PageHeader
         title="板块热力"
-        description="面积表示量能或等权，颜色表示涨跌幅（±3%）；无数据为灰色。"
+        description={spatial ? '用高度比较涨跌幅，点选板块查看详情和成分股。' : '面积表示量能或等权，颜色表示涨跌幅（±3%）；无数据为灰色。'}
         actions={<Button type="button" className="min-h-11" variant="outline" aria-pressed={spatial} onClick={() => setSpatial(!spatial)}>{spatial ? '返回平面热力' : '3D 地形'}</Button>}
       />
       <div className="analysis-section">
