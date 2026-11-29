@@ -94,4 +94,4 @@ def test_depth_reports_collector_state_even_without_frames(monkeypatch, can_foll
         "frames": [], "available": False, "live_updates_allowed": can_follow,
         "market_open": market_open, "refresh_interval_sec": 20,
     }
-    assert bool(calls) == (not automatic or market_open)
+    assert calls == [("db", "user", "orderbook_depth", "600000")]

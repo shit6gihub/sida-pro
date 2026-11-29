@@ -607,8 +607,7 @@ def orderbook_depth(
         raise HTTPException(status_code=403, detail="当前账号没有盘口自动跟随权限。")
     enforce_perm(user, PERM_VIEW_L2, db)
     market_open = in_trading_window()
-    if not automatic or market_open:
-        log_high_value_call(db, user, "orderbook_depth", symbol)
+    log_high_value_call(db, user, "orderbook_depth", symbol)
     return {
         **orderbook_depth_snapshot(symbol),
         "live_updates_allowed": can_follow,
