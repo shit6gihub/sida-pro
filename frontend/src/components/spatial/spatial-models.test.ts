@@ -59,6 +59,7 @@ describe('spatial market and system views', () => {
     ], 1)
     expect(data.map(item => item.frame.ts)).toEqual([90, 90, 60])
     expect(data.map(item => item.level.hands)).toEqual([4, 0, 10])
+    expect(data.map(item => item.block.historical)).toEqual([false, false, true])
     expect(data[0].block.center[0]).not.toBe(data[1].block.center[0])
     expect(data[0].block.center[2]).toBeGreaterThan(data[2].block.center[2])
   })

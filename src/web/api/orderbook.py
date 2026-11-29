@@ -58,7 +58,7 @@ from math import isfinite
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from src.web.api.auth import get_current_user
@@ -595,14 +595,25 @@ def orderbook_depth(
     symbol: str = Query(..., max_length=12),
     user=Depends(get_current_user),
     db: Session = Depends(get_db),
-):
-    """Bounded historical depth projection for the L2 workbench."""
+    automatic: bool = False,
+) -> dict:
+    """Read the rolling depth window and report the collector's active phase."""
     from src.core.hv_api_log import log_high_value_call
-    from src.core.permissions import PERM_VIEW_L2, enforce_perm
+    from src.core.permissions import PERM_VIEW_L2, enforce_perm, has_perm
+    from src.core.quote_snapshots import in_trading_window
 
+    can_follow = has_perm(user, PERM_VIEW_L2)
+    if automatic and not can_follow:
+        raise HTTPException(status_code=403, detail="当前账号没有盘口自动跟随权限。")
     enforce_perm(user, PERM_VIEW_L2, db)
+    market_open = in_trading_window()
     log_high_value_call(db, user, "orderbook_depth", symbol)
-    return orderbook_depth_snapshot(symbol)
+    return {
+        **orderbook_depth_snapshot(symbol),
+        "live_updates_allowed": can_follow,
+        "market_open": market_open,
+        "refresh_interval_sec": orderbook_snapshot.snapshot_interval_sec(),
+    }
 
 
 @router.get("/{symbol}")
