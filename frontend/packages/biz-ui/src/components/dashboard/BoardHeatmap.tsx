@@ -40,7 +40,20 @@ import BoardAnomalyLog from '@sida/biz-ui/components/dashboard/BoardAnomalyLog'
 export interface BoardHeatmapProps {
   onOpenBoard: (blockCode: string, name: string) => void
   className?: string
-  renderSpatial?: (cells: TreemapCell[], metric: HeatAreaMetric) => ReactNode
+  renderSpatial?: (cells: TreemapCell[], metric: HeatAreaMetric, snapshot: BoardSpatialSnapshot) => ReactNode
+}
+
+export interface BoardSpatialSnapshot {
+  type: BoardType
+  live: boolean
+  liveCount: number
+  count: number
+  asOf: string | null
+  tradeDate: string | null
+  source?: string
+  updateFailed: boolean
+  marketOpen: boolean
+  missingVolume: boolean
 }
 
 interface HeatmapResp {
@@ -50,6 +63,7 @@ interface HeatmapResp {
   live?: boolean
   live_count?: number
   as_of?: string | null
+  market_open?: boolean
   /** 实际数据源: tdx=通达信客户端(方案B 默认) / ths=同花顺 thsdk(回落) */
   source?: string
   items: BoardHeatItem[]
@@ -66,6 +80,7 @@ const CHART_EMPTY_HEIGHT = 168
 const MAX_ANOMALY_CHIPS = 8
 /** 稳定引用: 避免 useMemo 依赖每次渲染都变 (react-hooks/exhaustive-deps) */
 const NO_ITEMS: BoardHeatItem[] = []
+const NO_CELLS: TreemapCell[] = []
 
 /** 字色候选: 真正的深/浅两端(不跟随主题名 —— 跟随**实测底色**)。 */
 const LABEL_DARK = '#10151f'
@@ -311,7 +326,7 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
   const load = useCallback(async () => {
     const seq = ++seqRef.current
     try {
-      const res = await fetchAPI<HeatmapResp>(`/boards/heatmap?type=${btype}`)
+      const res = await fetchAPI<HeatmapResp>(`/boards/heatmap?type=${btype}`, { cacheMode: 'reload' })
       if (!aliveRef.current || seq !== seqRef.current) return
       setData(res)
       setFailure(null)
@@ -519,10 +534,10 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
               {sourceLabel}
             </span>
           ) : null}
-          {liveMode ? (
+          {liveMode && error === null ? (
             <span className="inline-flex items-center gap-1.5 text-[12px] text-emerald-600 dark:text-emerald-500">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-              实时{liveClock ? ` · ${liveClock}` : ''}
+              {renderSpatial ? '最新盘中' : '实时'}{liveClock ? ` · ${liveClock}` : ''}
             </span>
           ) : fresh && data.trade_date ? (
             <span className="text-[12px] text-muted-foreground">
@@ -656,7 +671,20 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
         </div>
       )}
 
-      {volumeUnavailable ? (
+      {renderSpatial && fresh && data ? (
+        renderSpatial(!volumeUnavailable && drawable && cells ? cells : NO_CELLS, areaMetric, {
+          type: btype,
+          live: liveMode,
+          liveCount: data.live_count ?? 0,
+          count: data.count,
+          asOf: data.as_of ?? null,
+          tradeDate: data.trade_date,
+          source: data.source,
+          updateFailed: error !== null,
+          marketOpen: Boolean(data.market_open),
+          missingVolume: volumeUnavailable,
+        })
+      ) : volumeUnavailable ? (
         // 有板块但全部成交额缺失/为 0: 面积不携带量能信息, 保底面积会铺成一张等权图
         // 挂在「面积:量能」标签下 ⇒ 与其静默画一张会误导的图, 不如明确说明并给出路。
         <div
@@ -666,9 +694,6 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
         >
           <span>{items.length} 个板块的成交额全部缺失，面积无法区分板块 —— 已停绘，避免把保底面积误读成量能。</span>
           <span className="text-[12px]">可切到「面积:等权」看涨跌分布，或稍后点刷新重试。</span>
-          {renderSpatial && (
-            <span className="text-[12px]">3D 地形同样以面积表示量能，量能全缺时暂不绘制。</span>
-          )}
           <button
             type="button"
             onClick={() => setAreaMetric('equal')}
@@ -677,8 +702,6 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
             切换面积:等权
           </button>
         </div>
-      ) : drawable && cells && renderSpatial ? (
-        renderSpatial(cells, areaMetric)
       ) : drawable ? (
         <div ref={ref} data-testid="heatmap-canvas" style={{ height: CHART_HEIGHT }} className="w-full" />
       ) : awaiting ? (

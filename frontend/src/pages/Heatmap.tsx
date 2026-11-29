@@ -20,7 +20,9 @@ export default function HeatmapPage() {
         actions={<Button type="button" className="min-h-11" variant="outline" aria-pressed={spatial} onClick={() => setSpatial(!spatial)}>{spatial ? '返回平面热力' : '3D 地形'}</Button>}
       />
       <div className="analysis-section">
-        <BoardHeatmap onOpenBoard={openBoard} renderSpatial={spatial ? (cells, metric) => <BoardTerrain cells={cells} metric={metric} onOpen={openBoard} /> : undefined} />
+        <BoardHeatmap onOpenBoard={openBoard} renderSpatial={spatial ? (cells, metric, snapshot) => (
+          <BoardTerrain key={`${snapshot.type}:${metric}`} cells={cells} metric={metric} snapshot={snapshot} onOpen={openBoard} />
+        ) : undefined} />
       </div>
     </div>
   )

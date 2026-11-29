@@ -62,15 +62,15 @@ _TDX_ITEMS_TTL_S = 60.0
 _TDX_ITEMS_CACHE: dict[str, tuple[float, list[dict]]] = {}
 
 
-def _live_snapshot(btype: str, codes: list[str]) -> dict | None:
+def _live_snapshot(btype: str, codes: list[str]) -> tuple[float, dict] | None:
     """60s 缓存的实时快照; 失败返回 None(调用方回落日线, 不报错)。"""
     hit = _LIVE_CACHE.get(btype)
     if hit is not None and time.time() - hit[0] < _LIVE_TTL_S:
-        return hit[1]
+        return hit
     with _LIVE_LOCK:  # 单飞: 并发只拉一次, 后到者等锁后取缓存
         hit = _LIVE_CACHE.get(btype)
         if hit is not None and time.time() - hit[0] < _LIVE_TTL_S:
-            return hit[1]
+            return hit
         try:
             snaps = fetch_block_snapshots(codes, modes=("扩展",))
         except Exception as e:  # noqa: BLE001 - 实时失败静默回落
@@ -78,8 +78,9 @@ def _live_snapshot(btype: str, codes: list[str]) -> dict | None:
             return None
         if not snaps:
             return None
-        _LIVE_CACHE[btype] = (time.time(), snaps)
-        return snaps
+        snapshot = (time.time(), snaps)
+        _LIVE_CACHE[btype] = snapshot
+        return snapshot
 
 
 def _merge_live(items: list[dict], snaps: dict) -> int:
@@ -150,21 +151,22 @@ def _tdx_items(btype: str, *, live_on: bool) -> list[dict] | None:
     return items
 
 
-def _tdx_items_cached(btype: str, *, live_on: bool) -> list[dict] | None:
+def _tdx_items_cached(btype: str, *, live_on: bool) -> tuple[float, list[dict]] | None:
     """60s TTL + 单飞: 全量批量 ~4s, 窗口内并发请求只打一轮客户端。"""
     key = f"{btype}:{int(live_on)}"
     hit = _TDX_ITEMS_CACHE.get(key)
     if hit is not None and time.time() - hit[0] < _TDX_ITEMS_TTL_S:
-        return list(hit[1])
+        return hit[0], [item.copy() for item in hit[1]]
     with _LIVE_LOCK:
         hit = _TDX_ITEMS_CACHE.get(key)
         if hit is not None and time.time() - hit[0] < _TDX_ITEMS_TTL_S:
-            return list(hit[1])
+            return hit[0], [item.copy() for item in hit[1]]
         items = _tdx_items(btype, live_on=live_on)
         if items is None:
             return None
-        _TDX_ITEMS_CACHE[key] = (time.time(), list(items))
-        return list(items)
+        captured_at = time.time()
+        _TDX_ITEMS_CACHE[key] = (captured_at, [item.copy() for item in items])
+        return captured_at, items
 
 
 @router.get("")
@@ -238,16 +240,18 @@ def board_heatmap(
     if src not in _SOURCES:
         raise HTTPException(400, f"source 仅支持 {'/'.join(_SOURCES)}")
 
-    use_live = live_mode == "1" or (live_mode == "auto" and in_trading_window())
+    market_open = in_trading_window()
+    use_live = live_mode == "1" or (live_mode == "auto" and market_open)
 
     # ── 通达信优先(方案B) ──────────────────────────────────────────────────
     if src in ("auto", "tdx"):
         try:
-            tdx_items = _tdx_items_cached(btype, live_on=use_live)
+            tdx_snapshot = _tdx_items_cached(btype, live_on=use_live)
         except Exception as e:  # noqa: BLE001
             logger.warning("TDX 板块热力图失败(%s), 回落 thsdk: %s", btype, e)
-            tdx_items = None
-        if tdx_items:
+            tdx_snapshot = None
+        if tdx_snapshot and tdx_snapshot[1]:
+            captured_at, tdx_items = tdx_snapshot
             # 2026-10-19: 融合题材情绪与连板龙头证据 (leader + limit_up_cnt + max_boards)
             try:
                 mood_rows = db.execute(
@@ -285,7 +289,8 @@ def board_heatmap(
                 "count": len(tdx_items),
                 "live": live_cnt > 0,
                 "live_count": live_cnt,
-                "as_of": datetime.now(timezone.utc).isoformat() if live_cnt > 0 else None,
+                "as_of": datetime.fromtimestamp(captured_at, timezone.utc).isoformat() if live_cnt > 0 else None,
+                "market_open": market_open,
                 "source": "tdx",
                 "items": tdx_items,
             }
@@ -338,16 +343,16 @@ def board_heatmap(
             }
         )
 
-    # 实时覆盖: auto=交易时段内, "1"=强制; "0"=不实时。失败回落日线(静默, 不报错)
-    use_live = live_mode == "1" or (live_mode == "auto" and in_trading_window())
+    # 实时覆盖失败时保留日线值，as_of 仅记录实时快照的获取时间。
     live_merged = 0
     as_of: str | None = None
     if use_live:
-        snaps = _live_snapshot(btype, [i["block_code"] for i in items])
-        if snaps:
+        snapshot = _live_snapshot(btype, [i["block_code"] for i in items])
+        if snapshot:
+            captured_at, snaps = snapshot
             live_merged = _merge_live(items, snaps)
             if live_merged > 0:
-                as_of = datetime.now(timezone.utc).isoformat()
+                as_of = datetime.fromtimestamp(captured_at, timezone.utc).isoformat()
 
     # 排序: 涨跌幅降序, 无数据排最后(Python 侧排, 不依赖方言 NULLS LAST 支持)
     items.sort(key=lambda x: (x["change_pct"] is None, -(x["change_pct"] or 0.0), x["name"]))
@@ -360,6 +365,7 @@ def board_heatmap(
         "live": live_merged > 0,
         "live_count": live_merged,
         "as_of": as_of,
+        "market_open": market_open,
         "source": "ths",
         "items": items,
     }

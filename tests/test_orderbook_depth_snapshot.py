@@ -3,7 +3,7 @@
 import pytest
 from fastapi import HTTPException
 
-from src.core import hv_api_log, permissions
+from src.core import hv_api_log, permissions, quote_snapshots
 from src.web.api import orderbook
 
 
@@ -68,3 +68,30 @@ def test_depth_checks_l2_entitlement_before_reading(monkeypatch):
     with pytest.raises(HTTPException) as error:
         orderbook.orderbook_depth("600000", "viewer", "db")
     assert error.value.status_code == 403
+
+
+def test_depth_automatic_never_uses_trial(monkeypatch):
+    monkeypatch.setattr(permissions, "has_perm", lambda *args: False)
+    monkeypatch.setattr(permissions, "enforce_perm", lambda *args: pytest.fail("consumed a trial"))
+    monkeypatch.setattr(orderbook, "orderbook_depth_snapshot", lambda symbol: pytest.fail("read despite denial"))
+    with pytest.raises(HTTPException) as error:
+        orderbook.orderbook_depth("600000", "member", "db", automatic=True)
+    assert error.value.status_code == 403
+
+
+@pytest.mark.parametrize("can_follow,automatic,market_open", [(False, False, True), (True, True, False), (True, True, True)])
+def test_depth_reports_collector_state_even_without_frames(monkeypatch, can_follow, automatic, market_open):
+    calls = []
+    monkeypatch.setattr(permissions, "has_perm", lambda *args: can_follow)
+    monkeypatch.setattr(permissions, "enforce_perm", lambda *args: None)
+    monkeypatch.setattr(hv_api_log, "log_high_value_call", lambda *args: calls.append(args))
+    monkeypatch.setattr(quote_snapshots, "in_trading_window", lambda: market_open)
+    monkeypatch.setattr(orderbook.orderbook_snapshot, "snapshot_interval_sec", lambda: 20)
+    monkeypatch.setattr(orderbook, "orderbook_depth_snapshot", lambda symbol: {"frames": [], "available": False})
+
+    data = orderbook.orderbook_depth("600000", "user", "db", automatic=automatic)
+    assert data == {
+        "frames": [], "available": False, "live_updates_allowed": can_follow,
+        "market_open": market_open, "refresh_interval_sec": 20,
+    }
+    assert bool(calls) == (not automatic or market_open)

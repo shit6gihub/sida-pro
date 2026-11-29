@@ -11,10 +11,11 @@ interface Props {
   controls?: ReactNode
   selectionScope?: string | number
   highlightConnections?: boolean
+  animateUpdates?: boolean
   renderDetails: (id: string, select: (id: string) => void) => ReactNode
 }
 
-export default function SpatialChart({ title, description, model, controls, selectionScope, highlightConnections = false, renderDetails }: Props) {
+export default function SpatialChart({ title, description, model, controls, selectionScope, highlightConnections = false, animateUpdates = false, renderDetails }: Props) {
   const heading = useId()
   const host = useRef<HTMLDivElement>(null)
   const selector = useRef<HTMLSelectElement>(null)
@@ -24,7 +25,7 @@ export default function SpatialChart({ title, description, model, controls, sele
   const selected = model.blocks.find(item => selection?.scope === selectionScope && item.id === selection?.id) ?? model.blocks[0]
   const id = selected?.id ?? ''
   const sync = useEffectEvent(() => {
-    renderer.current?.draw(model, id, highlightConnections)
+    renderer.current?.draw(model, id, highlightConnections, animateUpdates)
   })
 
   const selectBlock = useEffectEvent((nextId: string) => setSelection({ scope: selectionScope, id: nextId }))
@@ -54,7 +55,7 @@ export default function SpatialChart({ title, description, model, controls, sele
     }
   }, [])
 
-  useEffect(() => { sync() }, [model, id, highlightConnections])
+  useEffect(() => { sync() }, [model, id, highlightConnections, animateUpdates])
 
   return (
     <section aria-labelledby={heading} className="card-surface min-w-0 space-y-3 rounded-lg bg-card p-3 sm:p-4">

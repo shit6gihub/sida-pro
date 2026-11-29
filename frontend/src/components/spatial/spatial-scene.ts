@@ -8,10 +8,18 @@ import { spatialNeighbors, type SpatialBlock, type SpatialModel, type SpatialTon
 import { placeSceneLabels, type SceneLabel } from './scene-labels'
 
 export interface SpatialScene {
-  draw: (model: SpatialModel, selected: string, highlight: boolean) => void
+  draw: (model: SpatialModel, selected: string, highlight: boolean, animateUpdates: boolean) => void
   focus: () => void
   overview: () => void
   dispose: () => void
+}
+
+interface BarMotion {
+  mesh: Mesh
+  fromPosition: Vector3
+  toPosition: Vector3
+  fromScale: Vector3
+  toScale: Vector3
 }
 
 const tones: Record<SpatialTone, string> = {
@@ -86,6 +94,10 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     block: SpatialBlock; mesh: Mesh; label: HTMLSpanElement; width: number; height: number
   }>()
   let transition: { started: number; origin: Vector3; target: Vector3 } | undefined
+  let dataMotion: {
+    started: number
+    bars: BarMotion[]
+  } | undefined
 
   function schedule() {
     if (!disposed && !frame) frame = requestAnimationFrame(render)
@@ -102,6 +114,18 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       if (p < 1) schedule()
       else transition = undefined
     }
+    if (dataMotion) {
+      const progress = motions.matches ? 1 : Math.min(1, Math.max(0, (now - dataMotion.started) / 320))
+      const eased = 1 - (1 - progress) ** 3
+      for (const bar of dataMotion.bars) {
+        bar.mesh.position.lerpVectors(bar.fromPosition, bar.toPosition, eased)
+        bar.mesh.scale.lerpVectors(bar.fromScale, bar.toScale, eased)
+      }
+      const selectedMesh = cluster.get(active)?.mesh
+      if (selectedMesh) outline.setFromObject(selectedMesh)
+      if (progress < 1) schedule()
+      else dataMotion = undefined
+    }
     renderer.render(scene, camera)
     const candidates: SceneLabel[] = []
     for (const item of cluster.values()) {
@@ -110,7 +134,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       const related = neighbors.has(block.id)
       if (!selected && (highlight ? !related : cluster.size > 14)) continue
       point.copy(mesh.position)
-      point.y += block.size[1] / 2 + .25
+      point.y += mesh.scale.y / 2 + .25
       point.project(camera)
       if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1 || Math.abs(point.z) > 1) continue
       candidates.push({ id: block.id, width: item.width, height: item.height,
@@ -197,7 +221,8 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     links.clear()
   }
 
-  function updateModel(next: SpatialModel) {
+  function updateModel(next: SpatialModel, animate: boolean) {
+    const previous = cluster
     model = next
     content.clear()
     labels.replaceChildren()
@@ -217,6 +242,20 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     for (const item of cluster.values()) {
       item.width = item.label.offsetWidth || Math.min(132, (item.label.textContent?.length ?? 0) * 10 + 12)
       item.height = item.label.offsetHeight || 22
+    }
+    dataMotion = undefined
+    if (animate) {
+      const bars: BarMotion[] = []
+      for (const [id, { mesh, block }] of cluster) {
+        const old = previous.get(id)?.mesh
+        const fromPosition = old?.position.clone() ?? mesh.position.clone().setY(Math.sign(block.center[1]) * .0125)
+        const fromScale = old?.scale.clone() ?? mesh.scale.clone().setY(.025)
+        if (fromPosition.equals(mesh.position) && fromScale.equals(mesh.scale)) continue
+        bars.push({ mesh, fromPosition, fromScale, toPosition: mesh.position.clone(), toScale: mesh.scale.clone() })
+        mesh.position.copy(fromPosition)
+        mesh.scale.copy(fromScale)
+      }
+      if (bars.length) dataMotion = { started: performance.now(), bars }
     }
     content.updateMatrixWorld(true)
   }
@@ -284,7 +323,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   updateTheme()
 
   return {
-    draw(next, selected, emphasized) {
+    draw(next, selected, emphasized, animateUpdates) {
       const changedModel = next !== model
       const changedSelection = selected !== active
       const changedMode = emphasized !== highlight
@@ -292,7 +331,8 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
         || next.blocks.some((block, index) => block.id !== model?.blocks[index]?.id
           || block.center.some((value, axis) => value !== model?.blocks[index]?.center[axis])
           || block.size.some((value, axis) => value !== model?.blocks[index]?.size[axis])))
-      if (changedModel) updateModel(next)
+      const preserveView = animateUpdates && Boolean(model?.blocks.length) && Boolean(next.blocks.length)
+      if (changedModel) updateModel(next, preserveView && !motions.matches)
       const previousLabel = cluster.get(active)?.label
       previousLabel?.classList.remove('text-primary')
       previousLabel?.classList.add('text-foreground')
@@ -304,7 +344,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       const selectedMesh = selectedNode?.mesh
       outline.visible = Boolean(selectedMesh)
       if (selectedMesh) outline.setFromObject(selectedMesh)
-      if (resized || (cameraFocused && (changedSelection || changedMode))) {
+      if ((!preserveView && resized) || (cameraFocused && (changedMode || (changedSelection && (!preserveView || !changedModel))))) {
         frameView(cameraFocused, cameraFocused && !resized)
       }
       schedule()
