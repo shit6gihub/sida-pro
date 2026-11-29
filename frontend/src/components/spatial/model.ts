@@ -20,3 +20,16 @@ export interface SpatialModel {
   blocks: readonly SpatialBlock[]
   connections?: readonly SpatialConnection[]
 }
+
+/** Direct neighbors referenced by the provided graph, preserving its original direction. */
+export function spatialNeighbors(model: SpatialModel, id: string) {
+  const available = new Set(model.blocks.map(block => block.id))
+  const neighbors = new Set<string>()
+  if (!available.has(id)) return neighbors
+  neighbors.add(id)
+  for (const edge of model.connections ?? []) {
+    if (edge.from === id && available.has(edge.to)) neighbors.add(edge.to)
+    if (edge.to === id && available.has(edge.from)) neighbors.add(edge.from)
+  }
+  return neighbors
+}

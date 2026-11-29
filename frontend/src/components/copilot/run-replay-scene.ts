@@ -6,6 +6,7 @@ import {
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { EvidenceStep } from './EvidenceCard'
+import { placeSceneLabels, type SceneLabel } from '@/components/spatial/scene-labels'
 
 export interface ReplayScene {
   show: (start: number, index: number, focused: boolean) => void
@@ -78,13 +79,21 @@ export function createReplayScene(
   trailGeometry.setAttribute('position', trailPositions)
   const trailMaterial = new LineBasicMaterial()
   const trail = new Line(trailGeometry, trailMaterial)
-  scene.add(trail)
+  const progressGeometry = new BufferGeometry()
+  const progressPositions = new Float32BufferAttribute(windowSize * 3, 3)
+  progressGeometry.setAttribute('position', progressPositions)
+  const progressMaterial = new LineBasicMaterial()
+  const progressLine = new Line(progressGeometry, progressMaterial)
+  progressLine.renderOrder = 1
+  scene.add(trail, progressLine)
 
   interface Node {
     group: Group
     hotspot: Mesh
     halo: Mesh
     label: HTMLSpanElement
+    width: number
+    height: number
   }
   let nodes: Node[] = []
   const pointer = new Vector2()
@@ -117,16 +126,25 @@ export function createReplayScene(
     }
 
     renderer.render(scene, camera)
-    for (const { group, label } of nodes) {
+    const candidates: SceneLabel[] = []
+    nodes.forEach(({ group, width: labelWidth, height: labelHeight }, offset) => {
       scratch.copy(group.position)
       scratch.y += .92
       scratch.project(camera)
-      label.hidden = Math.abs(scratch.x) > .95 || Math.abs(scratch.y) > .92 || scratch.z >= 1 || scratch.z < -1
-      if (!label.hidden) {
-        label.style.left = `${(scratch.x + 1) * width / 2}px`
-        label.style.top = `${(1 - scratch.y) * height / 2}px`
+      if (Math.abs(scratch.x) > 1 || Math.abs(scratch.y) > 1 || Math.abs(scratch.z) > 1) return
+      candidates.push({ id: String(offset), width: labelWidth, height: labelHeight,
+        x: (scratch.x + 1) * width / 2, y: (1 - scratch.y) * height / 2,
+        priority: start + offset === index ? 2 : steps[start + offset]?.ok === false ? 1 : 0 })
+    })
+    const placements = placeSceneLabels(candidates, width, height)
+    nodes.forEach(({ label }, offset) => {
+      const placement = placements.get(String(offset))
+      label.hidden = !placement
+      if (placement) {
+        label.style.left = `${placement.x}px`
+        label.style.top = `${placement.y}px`
       }
-    }
+    })
   }
 
   function updateTheme() {
@@ -141,7 +159,8 @@ export function createReplayScene(
     plinth.color.copy(sky).lerp(ink, .22)
     goodHalo.color.copy(primary)
     failHalo.color.copy(destructive)
-    trailMaterial.color.copy(primary).lerp(sky, .32)
+    trailMaterial.color.copy(ink).lerp(sky, .76)
+    progressMaterial.color.copy(primary)
     grid.material.color.copy(sky).lerp(ink, .075)
     schedule()
   }
@@ -172,11 +191,16 @@ export function createReplayScene(
       label.textContent = String(step.seq)
       label.className = 'absolute -translate-x-1/2 -translate-y-1/2 rounded bg-card px-1.5 py-0.5 text-[12px] font-medium tabular-nums text-foreground'
       numbers.append(label)
-      return { group, hotspot, halo, label }
+      return { group, hotspot, halo, label, width: label.offsetWidth || label.textContent.length * 9 + 12, height: label.offsetHeight || 22 }
     })
-    nodes.forEach(({ group }, local) => trailPositions.setXYZ(local, group.position.x, -.48, group.position.z))
+    nodes.forEach(({ group }, local) => {
+      trailPositions.setXYZ(local, group.position.x, -.48, group.position.z)
+      progressPositions.setXYZ(local, group.position.x, -.45, group.position.z)
+    })
     trailPositions.needsUpdate = true
+    progressPositions.needsUpdate = true
     trailGeometry.computeBoundingSphere()
+    progressGeometry.computeBoundingSphere()
     trailGeometry.setDrawRange(0, nodes.length)
     scene.updateMatrixWorld(true)
   }
@@ -268,6 +292,9 @@ export function createReplayScene(
       if (changedWindow) layOut(nextStart)
       index = nextIndex
       focused = nextFocused
+      const played = Math.min(nodes.length, Math.max(0, index - start + 1))
+      progressGeometry.setDrawRange(0, played)
+      progressLine.visible = played > 1
       nodes.forEach(({ hotspot, halo, label }, offset) => {
         const active = start + offset === index
         hotspot.scale.setScalar(active ? 1.22 : 1)
@@ -291,7 +318,7 @@ export function createReplayScene(
       themeObserver.disconnect()
       canvas.removeEventListener('webglcontextlost', contextLost)
       controls.dispose()
-      for (const resource of [crystal, failureCrystal, base, ring, good, fail, plinth, goodHalo, failHalo, trailGeometry, trailMaterial, grid.geometry, grid.material]) {
+      for (const resource of [crystal, failureCrystal, base, ring, good, fail, plinth, goodHalo, failHalo, trailGeometry, trailMaterial, progressGeometry, progressMaterial, grid.geometry, grid.material]) {
         resource.dispose()
       }
       renderer.dispose()

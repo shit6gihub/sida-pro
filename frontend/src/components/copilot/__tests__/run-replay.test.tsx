@@ -65,6 +65,23 @@ describe('参谋单轮执行回放', () => {
     expect(scene.show).toHaveBeenLastCalledWith(0, 0, true)
   })
 
+  it('从证据列表定位后聚焦对应步骤，并能直接跳到下一个失败', async () => {
+    vi.mocked(getCopilotRunDetail).mockResolvedValue({ run, steps: steps.map((step, index) =>
+      index === 11 ? { ...step, ok: false } : step) })
+    const scene = { show: vi.fn(), reset: vi.fn(), dispose: vi.fn() }
+    vi.mocked(createReplayScene).mockReturnValue(scene)
+    renderRunDetail()
+    fireEvent.click(await screen.findByRole('button', { name: '3D 回放' }))
+    await screen.findByRole('button', { name: '聚焦' })
+
+    fireEvent.click(screen.getByRole('button', { name: '在回放中定位步骤 13' }))
+    expect(scene.show).toHaveBeenLastCalledWith(10, 10, true)
+    expect(document.activeElement?.textContent).toBe('read_evidence_11')
+    fireEvent.click(screen.getByRole('button', { name: '下一个失败' }))
+    expect(scene.show).toHaveBeenLastCalledWith(10, 11, true)
+    expect(screen.getByTestId('evidence-step-14').getAttribute('aria-current')).toBe('step')
+  })
+
   it('3D 初始化失败时仍能逐步检查参数和摘要', async () => {
     vi.mocked(createReplayScene).mockImplementation(() => { throw new Error('WebGL unavailable') })
     renderRunDetail()

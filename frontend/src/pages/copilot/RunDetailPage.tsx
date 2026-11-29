@@ -4,7 +4,7 @@ import { ArrowLeft, Box, RefreshCw } from 'lucide-react'
 import { Button } from '@sida/base-ui/components/ui/button'
 import PageHeader from '@/components/PageHeader'
 import EvidenceCard from '@/components/copilot/EvidenceCard'
-import RunReplay from '@/components/copilot/RunReplay'
+import RunReplay, { type RunReplayHandle } from '@/components/copilot/RunReplay'
 import { getCopilotRunDetail, type CopilotRunDetail } from '@/lib/copilot/api'
 
 export default function RunDetailPage() {
@@ -19,6 +19,7 @@ function RunDetailContent({ runId }: { runId?: string }) {
   const [replayOpen, setReplayOpen] = useState(false)
   const [activeSequence, setActiveSequence] = useState<number>()
   const request = useRef({ version: 0 })
+  const replayControl = useRef<RunReplayHandle>(null)
 
   const load = useCallback(async (refresh = false) => {
     if (!runId) return
@@ -72,13 +73,14 @@ function RunDetailContent({ runId }: { runId?: string }) {
         <p className="text-[14px] text-muted-foreground" data-testid="run-detail-bad-id">缺少运行标识</p>
       ) : (
         <>
-          {hasSteps && replayOpen && detail && <RunReplay steps={detail.steps} onStepChange={setActiveSequence} />}
+          {hasSteps && replayOpen && detail && <RunReplay steps={detail.steps} onStepChange={setActiveSequence} navigationRef={replayControl} />}
           <EvidenceCard
             run={detail?.run}
             steps={detail?.steps}
             loading={loading}
             error={error}
             activeStepSeq={replayOpen && hasSteps ? activeSequence : undefined}
+            onLocateStep={replayOpen && hasSteps ? sequence => replayControl.current?.locate(sequence) : undefined}
           />
         </>
       )}

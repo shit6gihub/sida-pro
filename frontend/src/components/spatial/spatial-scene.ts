@@ -4,10 +4,11 @@ import {
   PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import type { SpatialBlock, SpatialModel, SpatialTone } from './model'
+import { spatialNeighbors, type SpatialBlock, type SpatialModel, type SpatialTone } from './model'
+import { placeSceneLabels, type SceneLabel } from './scene-labels'
 
 export interface SpatialScene {
-  draw: (model: SpatialModel, selected: string) => void
+  draw: (model: SpatialModel, selected: string, highlight: boolean) => void
   focus: () => void
   overview: () => void
   dispose: () => void
@@ -63,6 +64,8 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   const names = Object.keys(tones) as SpatialTone[]
   const surfaces = new Map(names.map(tone => [tone, new MeshStandardMaterial({ roughness: .68 })]))
   const strokes = new Map(names.map(tone => [tone, new LineBasicMaterial()]))
+  const contextSurface = new MeshStandardMaterial({ roughness: .68 })
+  const contextStroke = new LineBasicMaterial()
   const cursor = new Vector2()
   const ray = new Raycaster()
   const point = new Vector3()
@@ -76,7 +79,12 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   let disposed = false
   let model: SpatialModel | undefined
   let active = ''
-  let cluster = new Map<string, { block: SpatialBlock; mesh: Mesh; label: HTMLSpanElement }>()
+  let highlight = false
+  let cameraFocused = false
+  let neighbors = new Set<string>()
+  let cluster = new Map<string, {
+    block: SpatialBlock; mesh: Mesh; label: HTMLSpanElement; width: number; height: number
+  }>()
   let transition: { started: number; origin: Vector3; target: Vector3 } | undefined
 
   function schedule() {
@@ -95,22 +103,41 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       else transition = undefined
     }
     renderer.render(scene, camera)
-    for (const { block, mesh, label } of cluster.values()) {
-      label.hidden = cluster.size > 14 && block.id !== active
-      if (label.hidden) continue
+    const candidates: SceneLabel[] = []
+    for (const item of cluster.values()) {
+      const { block, mesh } = item
+      const selected = block.id === active
+      const related = neighbors.has(block.id)
+      if (!selected && (highlight ? !related : cluster.size > 14)) continue
       point.copy(mesh.position)
       point.y += block.size[1] / 2 + .25
       point.project(camera)
-      label.hidden = Math.abs(point.x) > .87 || Math.abs(point.y) > .91 || Math.abs(point.z) > 1
-      label.style.left = `${(point.x + 1) * width / 2}px`
-      label.style.top = `${(1 - point.y) * height / 2}px`
+      if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1 || Math.abs(point.z) > 1) continue
+      candidates.push({ id: block.id, width: item.width, height: item.height,
+        x: (point.x + 1) * width / 2, y: (1 - point.y) * height / 2, priority: selected ? 2 : related ? 1 : 0 })
+    }
+    const placements = placeSceneLabels(candidates, width, height)
+    for (const [id, { label }] of cluster) {
+      const placement = placements.get(id)
+      label.hidden = !placement
+      if (placement) {
+        label.style.left = `${placement.x}px`
+        label.style.top = `${placement.y}px`
+      }
     }
   }
 
   function frameView(focus = false, animate = false) {
     const selected = cluster.get(active)?.mesh
-    const subject = focus && selected ? selected : content
-    bounds.setFromObject(subject)
+    if (focus && selected) {
+      bounds.setFromObject(selected)
+      if (highlight) {
+        for (const id of neighbors) {
+          const adjacent = cluster.get(id)?.mesh
+          if (adjacent && adjacent !== selected) bounds.expandByObject(adjacent)
+        }
+      }
+    } else bounds.setFromObject(content)
     if (bounds.isEmpty()) {
       camera.position.set(0, 12, 15)
       controls.target.set(0, 0, 0)
@@ -143,7 +170,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     camera.aspect = width / height
     camera.updateProjectionMatrix()
     renderer.setSize(width, height, false)
-    frameView()
+    frameView(cameraFocused)
   }
 
   function updateTheme() {
@@ -152,6 +179,8 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
     const ink = themeColor(style, '--foreground', '--primary')
     scene.background = bg
     grid.material.color.copy(bg).lerp(ink, .07)
+    contextSurface.color.copy(bg).lerp(ink, .19)
+    contextStroke.color.copy(bg).lerp(ink, .11)
     outline.material.color.copy(themeColor(style, '--primary', '--foreground'))
     for (const tone of names) {
       const color = themeColor(style, tones[tone], '--muted-foreground')
@@ -170,7 +199,6 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
 
   function updateModel(next: SpatialModel) {
     model = next
-    cleanLinks()
     content.clear()
     labels.replaceChildren()
     cluster = new Map(next.blocks.map(block => {
@@ -183,21 +211,37 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       label.textContent = block.caption ?? block.label
       label.className = 'absolute max-w-[132px] -translate-x-1/2 -translate-y-1/2 truncate rounded bg-card px-1.5 py-0.5 text-[12px] text-foreground'
       labels.append(label)
-      return [block.id, { block, mesh, label }]
+      label.dataset.node = block.id
+      return [block.id, { block, mesh, label, width: 0, height: 0 }]
     }))
-    const batches = new Map<SpatialTone, Vector3[]>()
+    for (const item of cluster.values()) {
+      item.width = item.label.offsetWidth || Math.min(132, (item.label.textContent?.length ?? 0) * 10 + 12)
+      item.height = item.label.offsetHeight || 22
+    }
+    content.updateMatrixWorld(true)
+  }
+
+  function updateConnections(next: SpatialModel) {
+    cleanLinks()
+    neighbors = highlight ? spatialNeighbors(next, active) : new Set()
+    for (const [id, { block, mesh }] of cluster) {
+      mesh.material = (highlight && !neighbors.has(id) ? contextSurface : surfaces.get(block.tone)) ?? contextSurface
+    }
+    const batches = new Map<SpatialTone | 'context', Vector3[]>()
     for (const connection of next.connections ?? []) {
       const start = cluster.get(connection.from)?.mesh.position
       const end = cluster.get(connection.to)?.mesh.position
       if (!start || !end) continue
-      const points = batches.get(connection.tone) ?? []
+      const incident = connection.from === active || connection.to === active
+      const tone = highlight && !incident ? 'context' : connection.tone
+      const points = batches.get(tone) ?? []
       points.push(start, end)
-      batches.set(connection.tone, points)
+      batches.set(tone, points)
     }
     for (const [tone, points] of batches) {
-      links.add(new LineSegments(new BufferGeometry().setFromPoints(points), strokes.get(tone)))
+      const material = tone === 'context' ? contextStroke : strokes.get(tone)
+      links.add(new LineSegments(new BufferGeometry().setFromPoints(points), material))
     }
-    content.updateMatrixWorld(true)
   }
 
   const contacts = new Set<number>()
@@ -240,21 +284,39 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   updateTheme()
 
   return {
-    draw(next, selected) {
-      const resized = next !== model && (next.blocks.length !== model?.blocks.length
+    draw(next, selected, emphasized) {
+      const changedModel = next !== model
+      const changedSelection = selected !== active
+      const changedMode = emphasized !== highlight
+      const resized = changedModel && (next.blocks.length !== model?.blocks.length
         || next.blocks.some((block, index) => block.id !== model?.blocks[index]?.id
           || block.center.some((value, axis) => value !== model?.blocks[index]?.center[axis])
           || block.size.some((value, axis) => value !== model?.blocks[index]?.size[axis])))
-      if (next !== model) updateModel(next)
+      if (changedModel) updateModel(next)
+      const previousLabel = cluster.get(active)?.label
+      previousLabel?.classList.remove('text-primary')
+      previousLabel?.classList.add('text-foreground')
       active = selected
-      const selectedMesh = cluster.get(active)?.mesh
+      highlight = emphasized
+      if (changedModel || changedMode || (highlight && changedSelection)) updateConnections(next)
+      const selectedNode = cluster.get(active)
+      selectedNode?.label.classList.replace('text-foreground', 'text-primary')
+      const selectedMesh = selectedNode?.mesh
       outline.visible = Boolean(selectedMesh)
       if (selectedMesh) outline.setFromObject(selectedMesh)
-      if (resized) frameView()
+      if (resized || (cameraFocused && (changedSelection || changedMode))) {
+        frameView(cameraFocused, cameraFocused && !resized)
+      }
       schedule()
     },
-    focus: () => frameView(true, true),
-    overview: () => frameView(false, true),
+    focus() {
+      cameraFocused = true
+      frameView(true, true)
+    },
+    overview() {
+      cameraFocused = false
+      frameView(false, true)
+    },
     dispose() {
       if (disposed) return
       disposed = true
@@ -264,7 +326,7 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       canvas.removeEventListener('webglcontextlost', lost)
       controls.dispose()
       cleanLinks()
-      for (const resource of [geometry, grid.geometry, grid.material, outline.geometry, outline.material, ...surfaces.values(), ...strokes.values()]) resource.dispose()
+      for (const resource of [geometry, grid.geometry, grid.material, outline.geometry, outline.material, contextSurface, contextStroke, ...surfaces.values(), ...strokes.values()]) resource.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()

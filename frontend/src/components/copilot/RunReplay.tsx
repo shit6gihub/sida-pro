@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { Crosshair, Maximize, Pause, Play, SkipBack, SkipForward } from 'lucide-react'
 import { Button } from '@sida/base-ui/components/ui/button'
 import { formatElapsed } from '@/components/copilot/ToolTimeline'
@@ -8,15 +8,21 @@ import type { ReplayScene } from './run-replay-scene'
 const SCENE_SIZE = 10
 const PLAY_INTERVAL_MS = 1000
 
+export interface RunReplayHandle {
+  locate: (sequence: number) => void
+}
+
 interface Props {
   steps: readonly EvidenceStep[]
+  navigationRef?: Ref<RunReplayHandle>
   onStepChange: (sequence: number) => void
 }
 
-export default function RunReplay({ steps, onStepChange }: Props) {
+export default function RunReplay({ steps, onStepChange, navigationRef }: Props) {
   const titleId = useId()
   const stepLabelId = useId()
   const host = useRef<HTMLDivElement>(null)
+  const detailTitle = useRef<HTMLHeadingElement>(null)
   const sceneRef = useRef<ReplayScene | null>(null)
   const [sceneStatus, setSceneStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading')
   const [cursor, setIndex] = useState(0)
@@ -26,6 +32,7 @@ export default function RunReplay({ steps, onStepChange }: Props) {
   const step = steps[index]
   const sequence = step?.seq
   const firstFailure = steps.findIndex(item => item.ok === false)
+  const nextFailure = steps.findIndex((item, offset) => offset > index && item.ok === false)
   const windowStart = Math.floor(index / SCENE_SIZE) * SCENE_SIZE
 
   useEffect(() => {
@@ -36,6 +43,17 @@ export default function RunReplay({ steps, onStepChange }: Props) {
     setPlaying(false)
     setIndex(Math.min(steps.length - 1, Math.max(0, next)))
   }
+
+  useImperativeHandle(navigationRef, () => ({
+    locate(targetSequence) {
+      const next = steps.findIndex(item => item.seq === targetSequence)
+      if (next < 0) return
+      setPlaying(false)
+      setIndex(next)
+      if (sceneStatus === 'ready') setFocused(true)
+      detailTitle.current?.focus()
+    },
+  }), [sceneStatus, steps])
 
   const selectCanvasStep = useEffectEvent(seek)
   const syncView = useEffectEvent(() => {
@@ -101,10 +119,13 @@ export default function RunReplay({ steps, onStepChange }: Props) {
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 id={titleId} className="text-[16px] font-semibold text-foreground">执行回放</h2>
-          <p className="mt-1 text-[12px] text-muted-foreground">按工具调用记录顺序播放。播放节奏与实际耗时独立。</p>
+          <p className="mt-1 text-[12px] text-muted-foreground">按工具调用记录顺序播放。高亮线延伸到当前步骤。播放节奏与实际耗时独立。</p>
         </div>
         {firstFailure >= 0 && (
-          <Button type="button" variant="outline" className="min-h-11" onClick={() => seek(firstFailure)}>定位首个失败</Button>
+          <div className="flex flex-wrap gap-1">
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => seek(firstFailure)}>定位首个失败</Button>
+            {nextFailure > firstFailure && <Button type="button" variant="ghost" className="min-h-11" onClick={() => seek(nextFailure)}>下一个失败</Button>}
+          </div>
         )}
       </div>
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(240px,0.54fr)]">
@@ -178,7 +199,7 @@ export default function RunReplay({ steps, onStepChange }: Props) {
               耗时 {step.elapsed_ms == null ? '未记录' : formatElapsed(step.elapsed_ms)}
             </p>
           </div>
-          <h3 className="mt-2 break-all font-mono text-[16px] font-semibold text-foreground">{step.tool || '工具名称未记录'}</h3>
+          <h3 ref={detailTitle} tabIndex={-1} className="mt-2 break-all font-mono text-[16px] font-semibold text-foreground">{step.tool || '工具名称未记录'}</h3>
           <dl className="mt-4 space-y-4 border-t border-border pt-3 text-[14px]">
             <div>
               <dt className="font-medium text-foreground">记录参数</dt>
