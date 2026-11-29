@@ -1,82 +1,86 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { ArrowLeft, Box, RefreshCw } from 'lucide-react'
+import { Button } from '@sida/base-ui/components/ui/button'
+import PageHeader from '@/components/PageHeader'
 import EvidenceCard from '@/components/copilot/EvidenceCard'
+import RunReplay from '@/components/copilot/RunReplay'
 import { getCopilotRunDetail, type CopilotRunDetail } from '@/lib/copilot/api'
 
-/**
- * 单轮证据卡页面（2026-10-25）。
- *
- * 为什么要单独成页而不是塞进列表展开：证据链会越来越长（工具名 + 参数 + 结果摘要），
- * 在表格行里展开会把 20 行的表撑成一屏一条；独立页还能被分享/收藏（后续加只读链接）。
- *
- * 诚实纪律：id 不存在 → 明说"没找到这一轮"，不显示空卡片假装加载完；
- * 取数失败 → 显示原因 + 重试，不回落成"暂无证据"。
- */
 export default function RunDetailPage() {
   const { runId } = useParams<{ runId: string }>()
-  const navigate = useNavigate()
-  const [detail, setDetail] = useState<CopilotRunDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  return <RunDetailContent key={runId} runId={runId} />
+}
 
-  const load = useCallback(async () => {
+function RunDetailContent({ runId }: { runId?: string }) {
+  const [detail, setDetail] = useState<CopilotRunDetail | null>(null)
+  const [loading, setLoading] = useState(Boolean(runId))
+  const [error, setError] = useState<string | null>(null)
+  const [replayOpen, setReplayOpen] = useState(false)
+  const [activeSequence, setActiveSequence] = useState<number>()
+  const request = useRef({ version: 0 })
+
+  const load = useCallback(async (refresh = false) => {
     if (!runId) return
+    const version = ++request.current.version
     setLoading(true)
     try {
-      const d = await getCopilotRunDetail(runId)
-      setDetail(d)
+      const response = await getCopilotRunDetail(runId, undefined, refresh)
+      if (request.current.version !== version) return
+      setDetail(response)
       setError(null)
-    } catch (e) {
+    } catch (err) {
+      if (request.current.version !== version) return
       setDetail(null)
-      // 404 与网络错误要分开说：前者是"没这一轮"，后者才是"取不到"
-      const msg = e instanceof Error && /404/.test(e.message) ? '没找到这一轮运行' : '证据读取失败'
-      setError(msg)
+      const missing = err instanceof Error && ('status' in err ? err.status === 404 : /404/.test(err.message))
+      setError(missing ? '没找到这一轮运行' : '请刷新后重试')
     } finally {
-      setLoading(false)
+      if (request.current.version === version) setLoading(false)
     }
   }, [runId])
 
   useEffect(() => {
+    const state = request.current
     void load()
+    return () => { state.version++ }
   }, [load])
 
+  const hasSteps = !loading && !error && Boolean(detail?.steps.length)
   return (
-    <div className="page-container min-w-0" data-testid="run-detail-page">
-      <div className="mb-3 flex items-center gap-3">
-        <button
-          type="button"
-          onClick={() => navigate('/copilot/runs')}
-          className="text-[12px] text-muted-foreground hover:text-foreground"
-          data-testid="run-detail-back"
-        >
-          ← 任务列表
-        </button>
-        <span className="text-[14px] font-medium text-foreground">单轮证据</span>
-        {runId && (
-          <span className="font-mono text-[12px] text-muted-foreground">{runId.slice(0, 8)}</span>
-        )}
-        <button
-          type="button"
-          onClick={() => void load()}
-          className="ml-auto text-[12px] text-muted-foreground hover:text-foreground"
-          data-testid="run-detail-refresh"
-        >
-          刷新
-        </button>
-      </div>
+    <div className="page-container min-w-0 space-y-4" data-testid="run-detail-page">
+      <PageHeader
+        title="单轮证据"
+        description={runId ? <span className="break-all">运行 <span className="font-mono">{runId.slice(0, 8)}</span></span> : undefined}
+        actions={
+          <>
+            <Button variant="ghost" className="min-h-11" data-testid="run-detail-back" asChild>
+              <Link to="/copilot/runs"><ArrowLeft aria-hidden="true" className="h-4 w-4" />任务列表</Link>
+            </Button>
+            {hasSteps && (
+              <Button type="button" variant={replayOpen ? 'outline' : 'default'} className="min-h-11" aria-expanded={replayOpen} onClick={() => setReplayOpen(open => !open)}>
+                <Box aria-hidden="true" className="h-4 w-4" />{replayOpen ? '收起回放' : '3D 回放'}
+              </Button>
+            )}
+            <Button type="button" variant="ghost" className="min-h-11" onClick={() => void load(true)} disabled={!runId || loading} data-testid="run-detail-refresh">
+              <RefreshCw aria-hidden="true" className="h-4 w-4" />{loading ? '读取中…' : '刷新'}
+            </Button>
+          </>
+        }
+      />
 
       {!runId ? (
-        <div className="text-[12px] text-muted-foreground" data-testid="run-detail-bad-id">
-          缺少运行 id
-        </div>
+        <p className="text-[14px] text-muted-foreground" data-testid="run-detail-bad-id">缺少运行标识</p>
       ) : (
-        <EvidenceCard
-          run={detail?.run ?? null}
-          steps={detail?.steps ?? null}
-          loading={loading}
-          error={error}
-        />
+        <>
+          {hasSteps && replayOpen && detail && <RunReplay steps={detail.steps} onStepChange={setActiveSequence} />}
+          <EvidenceCard
+            run={detail?.run}
+            steps={detail?.steps}
+            loading={loading}
+            error={error}
+            activeStepSeq={replayOpen && hasSteps ? activeSequence : undefined}
+          />
+        </>
       )}
     </div>
   )
