@@ -16,6 +16,8 @@
  * 组件是纯展示：不发请求、不读全局状态，数据全由上层给（run + steps）。
  */
 
+import { Crosshair } from 'lucide-react'
+import { Button } from '@sida/base-ui/components/ui/button'
 import { safeInt, safeNum } from '@/lib/format'
 import { formatElapsed } from '@/components/copilot/ToolTimeline'
 
@@ -42,6 +44,7 @@ export interface EvidenceCardProps {
   loading?: boolean
   error?: string | null
   activeStepSeq?: number
+  onLocateStep?: (sequence: number) => void
 }
 
 /** 状态徽标：中文直说，颜色只用语义色（灰=正常/运行中，橙=降级，绿=失败） */
@@ -65,7 +68,7 @@ function stepCountText(steps: EvidenceStep[] | null | undefined, toolCalls: unkn
   return safeInt(toolCalls)
 }
 
-export function EvidenceCard({ run, steps, loading, error, activeStepSeq }: EvidenceCardProps) {
+export function EvidenceCard({ run, steps, loading, error, activeStepSeq, onLocateStep }: EvidenceCardProps) {
   const list = steps ?? null
   const question = clip(run?.question, 40)
   const status = run?.status ?? ''
@@ -118,7 +121,7 @@ export function EvidenceCard({ run, steps, loading, error, activeStepSeq }: Evid
               data-ok={s.ok ? 'true' : 'false'}
               data-has-elapsed={ms === null ? 'false' : 'true'}
             >
-              <div className="flex items-baseline gap-1.5">
+              <div className={onLocateStep ? "flex flex-wrap items-center gap-1.5" : "flex items-baseline gap-1.5"}>
                 <span className={`w-5 shrink-0 text-right text-[12px] tabular-nums ${soft}`}>
                   {s.seq}
                 </span>
@@ -141,6 +144,12 @@ export function EvidenceCard({ run, steps, loading, error, activeStepSeq }: Evid
                 >
                   {s.ok ? '✓' : '✗'}
                 </span>
+                {onLocateStep && (
+                  <Button type="button" variant="ghost" className="min-h-11 px-2" onClick={() => onLocateStep(s.seq)}
+                    aria-label={`在回放中定位步骤 ${s.seq}`}>
+                    <Crosshair className="h-4 w-4" aria-hidden="true" />定位
+                  </Button>
+                )}
               </div>
               {args ? (
                 <div

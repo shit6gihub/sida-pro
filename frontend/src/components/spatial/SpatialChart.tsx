@@ -10,19 +10,21 @@ interface Props {
   model: SpatialModel
   controls?: ReactNode
   selectionScope?: string | number
-  renderDetails: (id: string) => ReactNode
+  highlightConnections?: boolean
+  renderDetails: (id: string, select: (id: string) => void) => ReactNode
 }
 
-export default function SpatialChart({ title, description, model, controls, selectionScope, renderDetails }: Props) {
+export default function SpatialChart({ title, description, model, controls, selectionScope, highlightConnections = false, renderDetails }: Props) {
   const heading = useId()
   const host = useRef<HTMLDivElement>(null)
+  const selector = useRef<HTMLSelectElement>(null)
   const renderer = useRef<SpatialScene | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'fallback'>('loading')
   const [selection, setSelection] = useState<{ scope?: string | number; id: string }>()
   const selected = model.blocks.find(item => selection?.scope === selectionScope && item.id === selection?.id) ?? model.blocks[0]
   const id = selected?.id ?? ''
   const sync = useEffectEvent(() => {
-    renderer.current?.draw(model, id)
+    renderer.current?.draw(model, id, highlightConnections)
   })
 
   const selectBlock = useEffectEvent((nextId: string) => setSelection({ scope: selectionScope, id: nextId }))
@@ -52,7 +54,7 @@ export default function SpatialChart({ title, description, model, controls, sele
     }
   }, [])
 
-  useEffect(() => { sync() }, [model, id])
+  useEffect(() => { sync() }, [model, id, highlightConnections])
 
   return (
     <section aria-labelledby={heading} className="card-surface min-w-0 space-y-3 rounded-lg bg-card p-3 sm:p-4">
@@ -74,7 +76,7 @@ export default function SpatialChart({ title, description, model, controls, sele
               <p className="text-[12px] text-muted-foreground">点选图形查看数据 · 拖动旋转 · 滚轮或双指缩放</p>
               <div className="flex flex-wrap gap-1">
                 <Button type="button" variant="ghost" className="min-h-11" onClick={() => renderer.current?.focus()}>
-                  <Crosshair aria-hidden="true" className="h-4 w-4" />聚焦
+                  <Crosshair aria-hidden="true" className="h-4 w-4" />{highlightConnections ? '聚焦相邻节点' : '聚焦'}
                 </Button>
                 <Button type="button" variant="ghost" className="min-h-11" onClick={() => renderer.current?.overview()}>
                   <Maximize aria-hidden="true" className="h-4 w-4" />全景
@@ -88,11 +90,14 @@ export default function SpatialChart({ title, description, model, controls, sele
             <>
               <label className="block space-y-1 text-[12px] text-muted-foreground">
                 <span>查看项目</span>
-                <select className="min-h-11 w-full rounded-md border border-input bg-card px-2 text-[16px] text-foreground" value={id} onChange={event => setSelection({ scope: selectionScope, id: event.target.value })}>
+                <select ref={selector} className="min-h-11 w-full rounded-md border border-input bg-card px-2 text-[16px] text-foreground" value={id} onChange={event => setSelection({ scope: selectionScope, id: event.target.value })}>
                   {model.blocks.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
                 </select>
               </label>
-              <div aria-live="polite" className="min-w-0 break-words">{renderDetails(id)}</div>
+              <div aria-live="polite" className="min-w-0 break-words">{renderDetails(id, nextId => {
+                setSelection({ scope: selectionScope, id: nextId })
+                selector.current?.focus({ preventScroll: true })
+              })}</div>
             </>
           ) : <p className="text-muted-foreground">暂无可选项目。</p>}
         </div>

@@ -4,9 +4,37 @@ import { boardTerrain } from '@/pages/BoardTerrain'
 import { ladderModel } from '@/pages/ReplayTreeSpatial'
 import { orderbookBlocks } from '@/pages/workbench/tabs/OrderbookDepth'
 import { systemSpatialModel } from '@/components/system/SystemSpatial'
+import { spatialNeighbors } from './model'
+import { placeSceneLabels } from './scene-labels'
 import type { TreemapCell } from '@sida/biz-ui/lib/board-heatmap'
 
 describe('spatial market and system views', () => {
+  it('keeps the selected label visible ahead of overlapping labels and within the stage', () => {
+    const placement = placeSceneLabels([
+      { id: 'neighbor', x: 7, y: 20, width: 60, height: 20, priority: 1 },
+      { id: 'selected', x: 5, y: 21, width: 70, height: 20, priority: 2 },
+      { id: 'clear', x: 140, y: 40, width: 50, height: 20, priority: 0 },
+    ], 170, 72)
+    expect(placement.get('selected')).toEqual({ x: 40, y: 21 })
+    expect(placement.has('neighbor')).toBe(false)
+    expect(placement.get('clear')).toEqual({ x: 140, y: 40 })
+  })
+
+  it('collects direct incident edges in both directions without treating a second hop as adjacent', () => {
+    const block = (id: string) => ({ id, label: id, center: [0, 0, 0] as const, size: [1, 1, 1] as const, tone: 'primary' as const })
+    const model = {
+      blocks: ['cache', 'api', 'model', 'scheduler'].map(block),
+      connections: [
+        { from: 'cache', to: 'api', tone: 'primary' as const },
+        { from: 'api', to: 'model', tone: 'primary' as const },
+        { from: 'model', to: 'scheduler', tone: 'primary' as const },
+        { from: 'api', to: 'absent', tone: 'muted' as const },
+      ],
+    }
+    expect([...spatialNeighbors(model, 'api')]).toEqual(['api', 'cache', 'model'])
+    expect([...spatialNeighbors(model, 'absent')]).toEqual([])
+  })
+
   it('keeps area proportional and uses a distinct neutral base for missing changes', () => {
     const items = [
       { blockCode: 'a', name: 'A', value: 3, changePct: 1 },
