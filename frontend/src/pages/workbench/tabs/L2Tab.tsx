@@ -4,6 +4,8 @@ import { insightApi, fetchAPI } from '@sida/api'
 import { usePausedInterval } from '@sida/base-ui'
 import { HoverPopover } from '@sida/base-ui/components/ui/hover-popover'
 import { Info, RefreshCw } from 'lucide-react'
+import { Button } from '@sida/base-ui/components/ui/button'
+import OrderbookDepth from './OrderbookDepth'
 import InsightProvider from '@/pages/workbench/InsightProvider'
 import { useInsight } from '@sida/biz-ui/components/insight/context'
 import type { DarkFlowTqResponse, MoreInfoResponse, SummaryOrderbook } from '@sida/biz-ui/components/insight/types'
@@ -1451,6 +1453,7 @@ function ChipsSection({
  * ------------------------------------------------------------------ */
 
 function L2TabBody({ symbol, market }: { symbol: string; market: string }) {
+  const [showDepth, setShowDepth] = useState(false)
   const { moreInfo, moreInfoLoading, darkFlowTq, mainIntent, mainAccumulationChips, fundFlow, summaryOrderbook } = useInsight()
   const { ob, seal, loading, updatedAt, reload } = useL2Sources(symbol)
   // `fundFlow` 的元素类型在 biz-ui 里声明为 `open_net`, 后端实际下发 `ming_net` —— 两种键都读。
@@ -1476,6 +1479,12 @@ function L2TabBody({ symbol, market }: { symbol: string; market: string }) {
         ) : null}
       </div>
 
+      {market === 'CN' && (
+        <div className="space-y-2">
+          <Button type="button" variant="outline" className="min-h-11" aria-expanded={showDepth} onClick={() => setShowDepth(open => !open)}>{showDepth ? '收起深度回放' : '3D 深度回放'}</Button>
+          {showDepth && <OrderbookDepth key={symbol} symbol={symbol} />}
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-x-4 gap-y-3 lg:grid-cols-12">
         <div className="space-y-3 lg:col-span-7">
           <OrderbookSection feed={ob} loading={loading} sumOb={summaryOrderbook} moreInfo={moreInfo} />

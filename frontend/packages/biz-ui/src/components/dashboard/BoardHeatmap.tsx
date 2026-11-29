@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { usePausedInterval } from '@sida/base-ui'
 import { AlertTriangle, RefreshCw, Search, Zap } from 'lucide-react'
 import { useECharts } from '@sida/biz-ui/hooks/useECharts'
@@ -40,6 +40,7 @@ import BoardAnomalyLog from '@sida/biz-ui/components/dashboard/BoardAnomalyLog'
 export interface BoardHeatmapProps {
   onOpenBoard: (blockCode: string, name: string) => void
   className?: string
+  renderSpatial?: (cells: TreemapCell[], metric: HeatAreaMetric) => ReactNode
 }
 
 interface HeatmapResp {
@@ -274,7 +275,7 @@ function fmtClock(iso: string | null | undefined): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-export default function BoardHeatmap({ onOpenBoard, className }: BoardHeatmapProps) {
+export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: BoardHeatmapProps) {
   const { ref, chartRef } = useECharts()
   const [btype, setBtype] = useState<BoardType>('industry')
   const [areaMetric, setAreaMetric] = useState<HeatAreaMetric>('volume')
@@ -448,7 +449,7 @@ export default function BoardHeatmap({ onOpenBoard, className }: BoardHeatmapPro
       const d = params?.data as unknown as TreemapCell | undefined
       if (d?.blockCode) onOpenRef.current(d.blockCode, d.name)
     })
-  }, [cells, chartRef, volumeUnavailable])
+  }, [cells, chartRef, volumeUnavailable, renderSpatial])
 
   const stale = Boolean(error) && fresh
   /**
@@ -672,6 +673,8 @@ export default function BoardHeatmap({ onOpenBoard, className }: BoardHeatmapPro
             切换面积:等权
           </button>
         </div>
+      ) : drawable && cells && renderSpatial ? (
+        renderSpatial(cells, areaMetric)
       ) : drawable ? (
         <div ref={ref} data-testid="heatmap-canvas" style={{ height: CHART_HEIGHT }} className="w-full" />
       ) : awaiting ? (
