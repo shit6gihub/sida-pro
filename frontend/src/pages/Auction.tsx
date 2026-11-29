@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import PageHeader from '@/components/PageHeader'
 import { StatusChip } from '@sida/base-ui/components/ui/status-chip'
 import AuctionAnomalyTab from '@sida/biz-ui/components/AuctionAnomalyTab'
@@ -12,14 +12,15 @@ import { navBackState } from '@/lib/nav-back'
  */
 export default function AuctionPage() {
   const navigate = useNavigate()
+  const { search } = useLocation()
 
   const openAuctionDetail = useCallback(
     (symbol: string) => {
       navigate(`/stocks/${encodeURIComponent(symbol)}`, {
-        state: navBackState('/auction', '集合竞价'),
+        state: navBackState(`/auction${search}`, '集合竞价'),
       })
     },
-    [navigate],
+    [navigate, search],
   )
 
   return (

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { dashboardApi, fetchAPI } from '@sida/api'
 import { usePausedInterval, useTabActive } from '@sida/base-ui'
 import KlineChart, { type ChanChartSnapshot, type KlineInterval, type KlineRangeStats } from '@sida/biz-ui/components/KlineChart'
@@ -34,7 +34,7 @@ import {
 } from '@/lib/copilot/chart-context'
 import { reportViewOnce } from '@/lib/copilot/viewstate'
 import { safePrice } from '@/lib/format'
-import { useBackTarget } from '@/lib/nav-back'
+import { useBackTarget, type NavBackState } from '@/lib/nav-back'
 // v2.1 §12: 事件图标的数据源健康裁决(不可用 → K线上灰显, 悬停标"数据源不可用")
 import { useSourceHealth } from '@/hooks/useSourceHealth'
 import { useStockNames } from '@/hooks/useStockNames'
@@ -236,12 +236,14 @@ function IndexBoardHost({
   refreshToken,
   initialInterval,
   onIntervalChange,
+  openStock,
 }: {
   type: WorkbenchType
   symbol: string
   refreshToken?: number
   initialInterval?: KlineInterval
   onIntervalChange?: (interval: KlineInterval) => void
+  openStock?: (symbol: string) => void
 }) {
   return type === 'index' ? (
     <IndexBody
@@ -251,7 +253,7 @@ function IndexBoardHost({
       onIntervalChange={onIntervalChange}
     />
   ) : (
-    <BoardBody code={symbol} refreshToken={refreshToken} />
+    <BoardBody code={symbol} refreshToken={refreshToken} openStock={openStock} />
   )
 }
 
@@ -320,6 +322,10 @@ export default function StockWorkbench() {
   const symbol = stripInternalPrefix(rawSymbol)
   const [sp, setSp] = useSearchParams()
   const type = normalizeType(sp.get('type'))
+  const route = useLocation()
+  const archiveAt = Date.parse(sp.get('archiveAt') ?? '')
+  const archiveReturn = (route.state as NavBackState | null)?.navBack?.path.startsWith('/heatmap?view=archive&')
+    ? route.state as NavBackState : undefined
   const MARKET = ['CN', 'HK', 'US'].includes(sp.get('market') ?? '') ? sp.get('market')! : 'CN'
   const navigate = useNavigate()
   const active = useTabActive()
@@ -625,6 +631,10 @@ export default function StockWorkbench() {
   return (
     <div className="page-container min-w-0 space-y-2">
       {/* 带1: 顶部信息带(吸顶, 三类型共享)。**不挂 key** —— 刷新时它自己只重取自身行情(tick), 不重挂载 */}
+      {Number.isFinite(archiveAt) && <p className="my-2 text-[12px] text-muted-foreground">
+        历史研究时点 {new Date(archiveAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}（北京时间）。
+        本页显示当前行情与成分信息。
+      </p>}
       <HeaderBand
         symbol={symbol}
         market={MARKET}
@@ -659,6 +669,10 @@ export default function StockWorkbench() {
             refreshToken={refreshKey}
             initialInterval={periodFromUrl}
             onIntervalChange={handleIntervalChange}
+            openStock={archiveReturn && Number.isFinite(archiveAt) ? code => navigate(
+              `/stocks/${encodeURIComponent(code)}?${new URLSearchParams({ archiveAt: new Date(archiveAt).toISOString() })}`,
+              { state: archiveReturn },
+            ) : undefined}
           />
         </div>
       ) : (

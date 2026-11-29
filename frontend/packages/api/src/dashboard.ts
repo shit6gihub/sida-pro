@@ -115,6 +115,16 @@ export interface MarketHotStocksResponse {
   data?: MarketHotStockItem[]
 }
 
+export type MarketWorkbenchPhase = 'premarket' | 'auction' | 'intraday' | 'after_hours'
+
+export interface DashboardWorkbenchClock {
+  phase: MarketWorkbenchPhase
+  phase_text: string
+  trade_date: string
+  latest_completed_date: string
+  observed_at: string
+}
+
 export interface DashboardMarketStatus {
   code: string
   name: string
@@ -123,6 +133,7 @@ export interface DashboardMarketStatus {
   is_trading: boolean
   sessions: string[]
   local_time: string
+  workbench?: DashboardWorkbenchClock | null
 }
 
 export interface DashboardPosition {
@@ -338,7 +349,7 @@ export const dashboardApi = {
       limit: params?.limit,
     })),
 
-  marketStatus: () => fetchAPI<DashboardMarketStatus[]>('/stocks/markets/status'),
+  marketStatus: () => fetchAPI<DashboardMarketStatus[]>('/stocks/markets/status', { cacheMode: 'reload' }),
 
   portfolioSummary: (params?: { include_quotes?: boolean }) =>
     fetchAPI<DashboardPortfolioSummary>(

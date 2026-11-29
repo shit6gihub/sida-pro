@@ -1,4 +1,5 @@
 import { NoAccessPage } from '@/components/NoAccessPage'
+import WorkbenchDestination from '@/components/dashboard/WorkbenchDestination'
 import { GithubMark } from '@/components/icons/GithubMark'
 import { createContext, useContext, useState, useEffect, useRef, Suspense } from 'react'
 import { Routes, Route, NavLink, useLocation, useNavigate, useParams, Navigate } from 'react-router-dom'
@@ -674,11 +675,11 @@ function App() {
           >
             <Routes>
 
-              <Route path="/" element={<DashboardPage />} />
+              <Route path="/" element={<DashboardPage myPerms={myPerms} />} />
               <Route path="/opportunities" element={<PermGuard perm="view_opportunities" myPerms={myPerms}><OpportunitiesPage /></PermGuard>} />
-              <Route path="/auction" element={<PermGuard perm="view_opportunities" myPerms={myPerms}><AuctionPage /></PermGuard>} />
+              <Route path="/auction" element={<PermGuard perm="view_opportunities" myPerms={myPerms}><WorkbenchDestination><AuctionPage /></WorkbenchDestination></PermGuard>} />
               {/* AI 数智参谋一级工作台(2026-10-18): 登录 + view_quotes 即可进(与 /stocks/:symbol 同档) */}
-              <Route path="/ai-copilot" element={<PermGuard perm="view_quotes" myPerms={myPerms}><AssistantPageHost /></PermGuard>} />
+              <Route path="/ai-copilot" element={<PermGuard perm="view_quotes" myPerms={myPerms}><WorkbenchDestination><AssistantPageHost /></WorkbenchDestination></PermGuard>} />
               <Route path="/copilot-governance" element={<PermGuard perm="view_quotes" myPerms={myPerms}><CopilotGovernancePage /></PermGuard>} />
               {/* 参谋任务列表(2026-10-25): 只读, 与治理看板同档权限(view_quotes) */}
               <Route path="/copilot/runs" element={<PermGuard perm="view_quotes" myPerms={myPerms}><CopilotRunsPage /></PermGuard>} />
@@ -691,12 +692,12 @@ function App() {
               <Route path="/copilot/runs/:runId" element={<PermGuard perm="view_quotes" myPerms={myPerms}><CopilotRunDetailPage /></PermGuard>} />
               {/* v0.4.52 P1-B: 暗盘资金 TOP 榜(thsdk DDE 真实主力资金流; view_dark 权限) */}
               <Route path="/funds" element={<PermGuard anyOf={['view_dark', 'view_forecast']} myPerms={myPerms}><MainFundsHubPage myPerms={myPerms} isOwner={() => getJwtRole() === 'owner'} /></PermGuard>} />
-              <Route path="/market-watch" element={<MarketWatchHubPage myPerms={myPerms} />} />
+              <Route path="/market-watch" element={<WorkbenchDestination><MarketWatchHubPage myPerms={myPerms} /></WorkbenchDestination>} />
               <Route path="/market-mood" element={<PermGuard perm="view_quotes" myPerms={myPerms}><MarketMoodHubPage myPerms={myPerms} /></PermGuard>} />
               <Route path="/dark-fund-top" element={<PermGuard perm="view_dark" myPerms={myPerms}><LegacyTabRedirect to="/funds?tab=dark" /></PermGuard>} />
               <Route path="/war-report" element={<PermGuard perm="view_forecast" myPerms={myPerms}><LegacyTabRedirect to="/funds?tab=war" /></PermGuard>} />
               {/* 连板晋级树(创新 1, 2026-10-24): 盘后复盘三池, 行情统计非 pro 专属 → view_quotes */}
-              <Route path="/replay-tree" element={<PermGuard perm="view_quotes" myPerms={myPerms}><ReplayTreePage /></PermGuard>} />
+              <Route path="/replay-tree" element={<PermGuard perm="view_quotes" myPerms={myPerms}><WorkbenchDestination><ReplayTreePage /></WorkbenchDestination></PermGuard>} />
               {/* 龙虎榜独立工作区(2026-11-09): archive 只读, 与行情同档(view_quotes) */}
               <Route path="/lhb" element={<PermGuard perm="view_quotes" myPerms={myPerms}><LhbBoardPage /></PermGuard>} />
               <Route path="/national-team" element={<PermGuard perm="view_quotes" myPerms={myPerms}><NationalTeamPage /></PermGuard>} />
@@ -707,7 +708,7 @@ function App() {
               <Route path="/quote/:symbol" element={<LegacyQuoteSymbolRedirect />} />
               <Route path="/l2" element={<LegacyL2Redirect />} />
               {/* P1-1: 板块热力图(view_heatmap 权限) */}
-              <Route path="/heatmap" element={<PermGuard perm="view_heatmap" myPerms={myPerms}><HeatmapPage /></PermGuard>} />
+              <Route path="/heatmap" element={<PermGuard perm="view_heatmap" myPerms={myPerms}><WorkbenchDestination><HeatmapPage /></WorkbenchDestination></PermGuard>} />
               <Route path="/indexes" element={<PermGuard perm="view_quotes" myPerms={myPerms}><IndexesPage /></PermGuard>} />
               {/* 口径对照(2026-09-18): 三套主力资金口径并排, 消歧不合并(pro 档) */}
               <Route path="/caliber-compare" element={<PermGuard perm="view_forecast" myPerms={myPerms}><CaliberComparePage /></PermGuard>} />
@@ -727,7 +728,7 @@ function App() {
               {/* §4.3 补齐: 历史并入报告(投研内"历史Tab"), 都是研究产出。
                   权限粒度对齐原路由: reports Tab=view_reports(Tab级过滤), history 原本无守卫。
                   路由级不再套 PermGuard, 避免只有 history 权限的用户被整页拦住。 */}
-              <Route path="/reports" element={<ReportsHubPage myPerms={myPerms} isOwner={() => getJwtRole() === 'owner'} />} />
+              <Route path="/reports" element={<WorkbenchDestination><ReportsHubPage myPerms={myPerms} isOwner={() => getJwtRole() === 'owner'} /></WorkbenchDestination>} />
               {/* §4.3 补齐: 模拟盘并入影子(我的内"模拟Tab"), 都是模拟资金。
                   权限粒度对齐原路由: shadow=manage_shadow / paper=manage_paper_trading,
                   均为 Tab 级过滤 —— 只有模拟盘权限的用户仍能从 /paper-trading 进入。 */}

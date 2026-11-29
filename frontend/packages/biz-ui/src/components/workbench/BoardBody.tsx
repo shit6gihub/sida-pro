@@ -115,7 +115,9 @@ function pctColor(v: number | null | undefined): string {
   return v > 0 ? 'text-stock-up' : v < 0 ? 'text-stock-down' : 'text-muted-foreground'
 }
 
-export default function BoardBody({ code, refreshToken }: { code: string; refreshToken?: number }) {
+export default function BoardBody({ code, refreshToken, openStock }: {
+  code: string; refreshToken?: number; openStock?: (symbol: string) => void
+}) {
   const navigate = useNavigate()
   const [detail, setDetail] = useState<BoardDetailResp | null>(null)
   const [constituents, setConstituents] = useState<BoardConstituent | null>(null)
@@ -245,6 +247,7 @@ export default function BoardBody({ code, refreshToken }: { code: string; refres
                     {(constituents?.items ?? []).map((row, i) => {
                       const rowCode = pickStr(row, 'symbol', '代码', 'code', '证券代码')
                       const name = pickStr(row, 'name', '名称', '证券名称')
+                      const stockCode = rowCode.match(/^(\d{6})(?:\.(?:SH|SZ|BJ))?$/i)?.[1]
                       // 通达信路径为规范字段(price/change_pct/amount); thsdk 路径回退语义模糊取列
                       const priceKey = Object.keys(row).find(
                         (k) => k.includes('现价') || k.includes('最新价') || k.toLowerCase() === 'price',
@@ -258,7 +261,12 @@ export default function BoardBody({ code, refreshToken }: { code: string; refres
                         <tr key={rowCode || i} className="border-b border-border hover:bg-s2">
                           <td className="py-1 pr-2 text-[12px] text-muted-foreground">{i + 1}</td>
                           <td className="py-1 pr-2 font-mono text-muted-foreground">{rowCode || '--'}</td>
-                          <td className="py-1 pr-2 font-medium text-foreground">{name || '--'}</td>
+                          <td className="py-1 pr-2 font-medium text-foreground">
+                            {openStock && stockCode ? (
+                              <button type="button" className="min-h-11 text-left text-primary hover:underline"
+                                onClick={() => openStock(stockCode)}>{name || stockCode}</button>
+                            ) : name || '--'}
+                          </td>
                           <td className="py-1 pr-2 text-right font-mono tabular-nums text-muted-foreground">
                             {price == null ? '--' : safeFixed(price, 2)}
                           </td>

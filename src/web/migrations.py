@@ -7527,6 +7527,20 @@ CREATE TABLE IF NOT EXISTS national_team_holdings (
     )
 
 
+def _m253_board_replay_snapshot_name(conn: Connection) -> None:
+    """Keep the sampled board name available even when the quote gateway is offline."""
+    # 表由 m246 建；基线库/裁剪过的库可能没有这张表，此时无列可加，直接跳过
+    # (否则 ALTER TABLE 会以 "no such table" 中断整个启动迁移)。
+    if not _has_table(conn, "board_anomaly_snapshots"):
+        return
+    if not _has_column(conn, "board_anomaly_snapshots", "name"):
+        conn.execute(text("ALTER TABLE board_anomaly_snapshots ADD COLUMN name VARCHAR(64)"))
+    conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_board_replay_type_day_ts "
+        "ON board_anomaly_snapshots (board_type, trade_date, ts)"
+    ))
+
+
 def _m252_national_team_holder_registry(conn: Connection) -> None:
     """国家队/机构持有人名单（2026-11-18，加入社保与险资）。
 
@@ -7823,6 +7837,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(251, "national_team_holdings", _m251_national_team_holdings),
     # 社保组合 / 险资产品账户的名字无法事先枚举, 从全市场扫描里认出来存这里(2026-11-18)。
     Migration(252, "national_team_holder_registry", _m252_national_team_holder_registry),
+    Migration(253, "board_replay_snapshot_name", _m253_board_replay_snapshot_name),
 )
 
 

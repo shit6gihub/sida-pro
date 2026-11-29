@@ -203,7 +203,7 @@ def test_read_events_and_coverage_shape():
 
 
 def _api_client():
-    """独立内存库 + 只跑 m246 迁移(接口只读这两张表)。"""
+    """独立内存库，初始化板块采样与异动表。"""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sqlalchemy import create_engine
@@ -213,12 +213,13 @@ def _api_client():
     import src.web.api.boards as boards_api
     from src.web import models as M  # noqa: F401
     from src.web.database import get_db
-    from src.web.migrations import _m246_board_anomaly
+    from src.web.migrations import _m246_board_anomaly, _m253_board_replay_snapshot_name
 
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
                            poolclass=StaticPool)
     with engine.begin() as conn:
         _m246_board_anomaly(conn)
+        _m253_board_replay_snapshot_name(conn)
     Session = sessionmaker(bind=engine)
     app = FastAPI()
     app.include_router(boards_api.router, prefix="/api/boards")
@@ -282,6 +283,52 @@ def test_api_rejects_bad_type_and_date():
     client, _ = _api_client()
     assert client.get("/api/boards/anomalies?type=xxx").status_code == 400
     assert client.get("/api/boards/anomalies?date=2026-1-1").status_code == 400
+
+def test_replay_pages_complete_frames_and_binds_only_matching_events():
+    client, session = _api_client()
+    with session() as db:
+        _ = ba._upsert_snapshots(db, "20261111", datetime(2026, 11, 11, 10, 30), [
+            {"block_code": "881001.SH", "board_type": "industry", "name": "板块甲", "amount": 100.0},
+            {"block_code": "880002.SH", "board_type": "concept", "name": "概念乙", "amount": 50.0},
+        ])
+        next_time = datetime(2026, 11, 11, 10, 32)
+        _ = ba._upsert_snapshots(db, "20261111", next_time, [
+            {"block_code": "881001.SH", "board_type": "industry", "name": "板块甲", "change_pct": 1.2},
+            {"block_code": "881002.SH", "board_type": "industry", "name": "板块乙", "amount": 88.0},
+        ])
+        _ = ba._insert_records(db, "20261111", next_time, [
+            {"block_code": "881001.SH", "board_type": "industry", "kind": "surge", "value": .6},
+        ])
+        db.commit()
+
+    url = "/api/boards/replay"
+    first = client.get(url, params={"limit": 1}).json()
+    assert first["dates"] == ["2026-11-11"] and first["source"] == "tdx_tq"
+    assert [r["name"] for r in first["frames"][0]["items"]] == ["板块甲", "板块乙"]
+    item = first["frames"][0]["items"][0]
+    assert item["volume"] is None and item["events"] == [{"kind": "surge", "label": "急拉"}]
+    assert first["next_before"] == "2026-11-11T10:32:00+08:00"
+    second = client.get(url, params={"date": "2026-11-11", "before": first["next_before"]}).json()
+    assert [f["at"] for f in second["frames"]] == ["2026-11-11T10:30:00+08:00"]
+    assert second["layout"] == first["layout"]
+    assert second["frames"][0]["items"][0]["events"] == []
+    assert second["next_before"] is None
+    restored = client.get(url, params={"date": "2026-11-11", "through": "2026-11-11T02:30:00Z"}).json()
+    assert restored["frames"] == second["frames"]
+    concept = client.get(url, params={"type": "concept"}).json()
+    assert concept["frames"][0]["items"][0]["name"] == "概念乙"
+
+
+def test_replay_reports_missing_days_and_validates_cursors():
+    client, _ = _api_client()
+    url = "/api/boards/replay"
+    data = client.get(url, params={"date": "2026-11-10"}).json()
+    assert data["trade_date"] == "2026-11-10" and data["frames"] == [] and data["dates"] == []
+    assert client.get(url, params={"type": "all"}).status_code == 400
+    assert client.get(url, params={"limit": 61}).status_code == 422
+    assert client.get(url, params={"date": "2026-11-10", "before": "2026-11-10T10:00:00"}).status_code == 400
+    assert client.get(url, params={"date": "2026-11-10", "before": "2026-11-11T10:00:00+08:00"}).status_code == 400
+
 
 def test_heavy_volume_suppressed_in_first_ten_minutes():
     """开盘头十分钟不判放量: 进度 0.05 的保底会把量比抬到 2 倍以上, 全员"放量"没信息量。"""

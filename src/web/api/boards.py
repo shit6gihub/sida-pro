@@ -16,7 +16,9 @@ import json
 import logging
 import threading
 import time
+from datetime import date as Date
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -423,6 +425,32 @@ def board_anomalies(
         "items": items,
         "note": note,
     }
+
+
+@router.get("/replay")
+def board_replay(
+    type: str = Query("industry"),
+    date: Date | None = Query(None),
+    before: datetime | None = Query(None),
+    through: datetime | None = Query(None),
+    limit: int = Query(48, ge=1, le=60),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read recorded terrain frames without contacting an upstream provider."""
+    from src.core.board_replay import read_replay
+
+    if type not in _VALID_TYPES:
+        raise HTTPException(400, "type 仅支持 industry/concept")
+    if before is not None and through is not None:
+        raise HTTPException(400, "before 和 through 只能指定一个")
+    cursor = before or through
+    if cursor is not None:
+        if cursor.tzinfo is None or date is None:
+            raise HTTPException(400, "回放游标需要交易日和带时区的时间")
+        cursor = cursor.astimezone(ZoneInfo("Asia/Shanghai"))
+        if cursor.date() != date:
+            raise HTTPException(400, "回放游标须在所选交易日")
+    return read_replay(db, type, date, cursor, inclusive=through is not None, limit=limit)
 
 
 @router.get("/{block_code}")
