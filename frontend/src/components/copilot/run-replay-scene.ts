@@ -14,8 +14,14 @@ export interface ReplayScene {
 }
 
 function themeColor(style: CSSStyleDeclaration, token: string): Color {
-  const [hue, saturation, lightness] = style.getPropertyValue(token).trim().split(/\s+/).map(parseFloat)
-  return new Color().setHSL(hue / 360, saturation / 100, lightness / 100, SRGBColorSpace)
+  // 主题 token 可能是 "H S% L%" 三元组, 也可能已被解析成 hex/rgb —— 非法值退到中性灰,
+  // 不让 NaN 传进材质(否则整个场景渲染成黑色且无报错, 与 spatial-scene 同一策略)。
+  const raw = style.getPropertyValue(token).trim()
+  const parts = raw.split(/\s+/).map(parseFloat)
+  if (parts.length === 3 && parts.every(Number.isFinite)) {
+    return new Color().setHSL(parts[0] / 360, parts[1] / 100, parts[2] / 100, SRGBColorSpace)
+  }
+  return new Color(raw || '#72809a')
 }
 
 export function createReplayScene(

@@ -63,7 +63,10 @@ export default function OrderbookDepth({ symbol }: { symbol: string }) {
     load().then(data => { if (active) setSnapshot({ attempt, data }) }).catch((error: unknown) => {
       if (!active) return
       const restricted = error instanceof Error && 'status' in error && error.status === 403
-      setSnapshot(previous => ({ attempt, data: restricted ? undefined : previous?.data, error: restricted ? '当前账号没有可用的 L2 访问权限。' : '盘口快照读取失败。' }))
+      // 403 可能是"无权限", 也可能是"试用次数用完"—— 后端 message 才是真实原因, 优先透传。
+      const reason = error instanceof Error && error.message ? error.message : ''
+      const fallback = restricted ? '当前账号没有可用的 L2 访问权限。' : '盘口快照读取失败。'
+      setSnapshot(previous => ({ attempt, data: restricted ? undefined : previous?.data, error: reason || fallback }))
     })
     return () => { active = false }
   }, [attempt, load])

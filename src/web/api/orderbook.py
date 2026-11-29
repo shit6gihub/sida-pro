@@ -530,14 +530,29 @@ def orderbook_img(
     )
 
 
+def _depth_symbol_key(symbol: str) -> str | None:
+    """symbol → 快照入库键(THS 前缀)。
+
+    USSH 是本模块 `_normalize_symbol` 的旧风格前缀，快照从不按它入库
+    (`orderbook_snapshot._ths_key` → `orderbook_engine.to_ths_code` 只产
+    USZA/USHA/USBJ/USTM 系)，所以这里统一折算成 USHA，避免同一标的因
+    前缀不同读不到快照。无法识别返回 None。
+    """
+    match = re.fullmatch(r"(US(?:ZA|HA|BJ|TM)|USSH)?([0-9]{6})", symbol.strip().upper())
+    if not match:
+        return None
+    prefix, digits = match.group(1), match.group(2)
+    if prefix == "USSH":
+        return f"USHA{digits}"
+    if prefix:
+        return f"{prefix}{digits}"
+    return orderbook_engine.to_ths_code(digits)
+
+
 def orderbook_depth_snapshot(symbol: str) -> dict:
     """Read the saved rolling window without polling the upstream feed."""
-    code = symbol.strip().upper()
-    snap = (
-        orderbook_snapshot.read_snapshot(code)
-        if re.fullmatch(r"(?:USZA|USSH|USHA|USBJ|USTM)?[0-9]{6}", code)
-        else None
-    )
+    key = _depth_symbol_key(symbol)
+    snap = orderbook_snapshot.read_snapshot(key) if key else None
     frames: dict[float, dict] = {}
     for raw in (snap or {}).get("frames", [])[-48:]:
         if not isinstance(raw, dict):

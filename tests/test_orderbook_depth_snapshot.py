@@ -40,12 +40,19 @@ def test_depth_projects_real_levels_in_order(monkeypatch):
 
 def test_depth_window_and_empty_result(monkeypatch):
     sample = {"ask_levels": [{"orderlevel": 1, "price": 10, "ordersque": [1]}]}
-    monkeypatch.setattr(orderbook.orderbook_snapshot, "read_snapshot", lambda code: {
-        "frames": [{**sample, "ts": index} for index in range(1, 56)],
-    })
+    read: list[str] = []
+
+    def snapshot(code):
+        read.append(code)
+        return {"frames": [{**sample, "ts": index} for index in range(1, 56)]}
+
+    monkeypatch.setattr(orderbook.orderbook_snapshot, "read_snapshot", snapshot)
     data = orderbook.orderbook_depth_snapshot("USHA600000")
     assert len(data["frames"]) == 48 and data["frames"][0]["ts"] == 8
     assert orderbook.orderbook_depth_snapshot("not-a-symbol")["frames"] == []
+    # USSH 是本模块旧风格前缀, 快照只按 to_ths_code 结果入库 → 必须折算成 USHA 才读得到
+    assert orderbook.orderbook_depth_snapshot("USSH600000")["frames"]
+    assert read == ["USHA600000", "USHA600000"]
     monkeypatch.setattr(orderbook.orderbook_snapshot, "read_snapshot", lambda code: None)
     assert not orderbook.orderbook_depth_snapshot("600000")["available"]
 

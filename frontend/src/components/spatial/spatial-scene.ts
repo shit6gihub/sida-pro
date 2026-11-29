@@ -36,7 +36,6 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   canvas.className = 'absolute inset-0 block h-full w-full cursor-grab active:cursor-grabbing'
   const labels = document.createElement('div')
   labels.className = 'pointer-events-none absolute inset-0 overflow-hidden'
-  host.append(canvas, labels)
 
   const scene = new Scene()
   const camera = new PerspectiveCamera(39, 1, .08, 300)
@@ -235,6 +234,8 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
   observer.observe(host)
   const theme = new MutationObserver(updateTheme)
   theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] })
+  // 挂 DOM 放在初始化末尾: 中途抛错时不会在 host 里留下孤儿 canvas/WebGL 上下文。
+  host.append(canvas, labels)
   resize()
   updateTheme()
 

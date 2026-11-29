@@ -45,7 +45,7 @@ function RunDetailContent({ runId }: { runId?: string }) {
     return () => { state.version++ }
   }, [load])
 
-  const hasSteps = !loading && !error && Boolean(detail?.steps.length)
+  const hasSteps = !error && Boolean(detail?.steps?.length)
   return (
     <div className="page-container min-w-0 space-y-4" data-testid="run-detail-page">
       <PageHeader
