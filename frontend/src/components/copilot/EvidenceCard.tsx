@@ -41,6 +41,7 @@ export interface EvidenceCardProps {
   steps?: EvidenceStep[] | null
   loading?: boolean
   error?: string | null
+  activeStepSeq?: number
 }
 
 /** 状态徽标：中文直说，颜色只用语义色（灰=正常/运行中，橙=降级，绿=失败） */
@@ -64,7 +65,7 @@ function stepCountText(steps: EvidenceStep[] | null | undefined, toolCalls: unkn
   return safeInt(toolCalls)
 }
 
-export function EvidenceCard({ run, steps, loading, error }: EvidenceCardProps) {
+export function EvidenceCard({ run, steps, loading, error, activeStepSeq }: EvidenceCardProps) {
   const list = steps ?? null
   const question = clip(run?.question, 40)
   const status = run?.status ?? ''
@@ -107,10 +108,12 @@ export function EvidenceCard({ run, steps, loading, error }: EvidenceCardProps) 
           const args = clip(s.args, 60)
           const digest = clip(s.result_digest, 80)
           const ms = safeNum(s.elapsed_ms)
+          const active = s.seq === activeStepSeq
           return (
             <li
+              aria-current={active ? 'step' : undefined}
               key={`${s.seq}-${s.tool}`}
-              className={`border-b border-border py-1 last:border-b-0 ${s.ok ? '' : 'text-stock-down'}`}
+              className={`border-b border-border py-1 last:border-b-0 ${s.ok ? '' : 'text-stock-down'} ${active ? 'bg-s3' : ''}`}
               data-testid={`evidence-step-${s.seq}`}
               data-ok={s.ok ? 'true' : 'false'}
               data-has-elapsed={ms === null ? 'false' : 'true'}

@@ -9,6 +9,7 @@ import { useSystemStatus } from '@/hooks/useSystemStatus'
 import { SidePanel } from '@/components/SidePanel'
 import { SystemTopology, ModuleStatusChip, statusTone } from './SystemTopology'
 import { MODULE_STATUS_LABELS } from '@/lib/system-status'
+import SystemSpatial from './SystemSpatial'
 
 const TARGETS: Record<string, string> = { datasource: '/system?tab=datasources', scheduler: '/system?tab=agents', ai: '/settings?tab=settings&section=sec-ai', notify: '/settings?tab=settings&section=sec-notify' }
 
@@ -17,6 +18,7 @@ export function SystemStatusPanel({ enabled = true, compact = false, onNavigate 
   const state = useSystemStatus(enabled && active)
   const [selected, setSelected] = useState<string | null>(null)
   const [notifySend, setNotifySend] = useState(false)
+  const [spatial, setSpatial] = useState(false)
   const node = state.data?.nodes.find(item => item.id === selected)
   const failures = state.data?.nodes.filter(item => item.status === 'fail' || item.status === 'slow').length ?? 0
   if (!enabled) return <p className="rounded-xl bg-s2 p-4 text-[14px] text-muted-foreground">系统运行状态与主动检测仅管理员可查看。</p>
@@ -24,22 +26,27 @@ export function SystemStatusPanel({ enabled = true, compact = false, onNavigate 
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-[16px] font-semibold">模块连接状态</h2><p className="mt-1 text-[12px] text-muted-foreground">{state.data.checked_at ? `${state.loading ? '上次记录' : '最近快照'} ${new Date(state.data.checked_at).toLocaleString()} · 30 秒自动更新` : '首次读取 · 尚无缓存记录'}</p></div>
       <div className="flex flex-wrap gap-2">
+        {!compact && <Button type="button" variant="outline" className="min-h-11" aria-pressed={spatial} onClick={() => setSpatial(value => !value)}>{spatial ? '返回平面拓扑' : '3D 拓扑'}</Button>}
         {compact && <Button variant="outline" size="sm" asChild><Link to="/system/status" onClick={onNavigate}><ExternalLink className="h-4 w-4" />详细数据</Link></Button>}
         <Button variant="outline" size="sm" onClick={() => void state.refresh()} disabled={state.loading}><RefreshCw className={`h-4 w-4 ${state.loading ? 'animate-spin' : ''}`} />刷新状态</Button>
       </div>
     </div>
-    {state.error && <div role="alert" className="rounded-lg bg-s2 p-3 text-[14px] text-destructive">{state.error}{state.data && '；保留上次快照，流动效果已暂停。'}</div>}
+    {state.error && <div role="alert" className="rounded-lg bg-s2 p-3 text-[14px] text-destructive">{state.error}{state.data && (spatial && !compact ? '；保留上次快照，线路暂停标示连通。' : '；保留上次快照，流动效果已暂停。')}</div>}
     {state.data && <>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px]">
         <span className="font-medium">{state.data.nodes.length} 个模块</span><span className={failures ? 'text-destructive' : 'text-muted-foreground'}>{state.data.checked_at ? `${failures} 项需关注` : '等待读取结果'}</span>
         <ModuleStatusChip status="ok" /><ModuleStatusChip status="fail" /><ModuleStatusChip status="unknown" /><ModuleStatusChip status="unconfigured" />
       </div>
       <div className="relative" aria-busy={state.loading}>
-        <SystemTopology data={state.data} selected={selected} onSelect={item => setSelected(item.id)} paused={!!state.error} pending={state.loading ? state.pendingNodes : []} />
+        {spatial && !compact ? (
+          <SystemSpatial data={state.data} paused={!!state.error} openModule={setSelected} />
+        ) : (
+          <SystemTopology data={state.data} selected={selected} onSelect={item => setSelected(item.id)} paused={!!state.error} pending={state.loading ? state.pendingNodes : []} />
+        )}
         {state.loading && <div role="status" className="pointer-events-none absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-lg bg-popover px-3 py-2 text-[12px] shadow-panel"><Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />正在更新模块 {state.refreshProgress.done}/{state.refreshProgress.total}</div>}
       </div>
       <div role="progressbar" aria-label="模块状态更新进度" aria-valuenow={state.refreshProgress.done} aria-valuemin={0} aria-valuemax={state.refreshProgress.total} className={`h-1 overflow-hidden rounded-full bg-s2 ${state.loading ? '' : 'hidden'}`}><div className="h-full bg-primary transition-[width] motion-reduce:transition-none" style={{ width: `${state.refreshProgress.total ? state.refreshProgress.done / state.refreshProgress.total * 100 : 0}%` }} /></div>
-      <p className="text-[12px] leading-relaxed text-muted-foreground">连线表示模块依赖，流动表示最近检测连通，非实时请求流量。未配置、未检测、异常和待命线路不流动。数据源历史统计和通知配置校验均不视为连通。</p>
+      {!spatial || compact ? <p className="text-[12px] leading-relaxed text-muted-foreground">连线表示模块依赖，流动表示最近检测连通，非实时请求流量。未配置、未检测、异常和待命线路不流动。数据源历史统计和通知配置校验均不视为连通。</p> : null}
     </>}
     {!state.data && !state.loading && !state.error && <p className="rounded-xl bg-s2 p-5 text-[14px] text-muted-foreground">无状态数据，点击刷新重试。</p>}
     <details className="rounded-xl bg-s2 p-4">

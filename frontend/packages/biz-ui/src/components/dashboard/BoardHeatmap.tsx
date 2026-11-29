@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { usePausedInterval } from '@sida/base-ui'
 import { AlertTriangle, RefreshCw, Search, Zap } from 'lucide-react'
 import { useECharts } from '@sida/biz-ui/hooks/useECharts'
@@ -40,6 +40,7 @@ import BoardAnomalyLog from '@sida/biz-ui/components/dashboard/BoardAnomalyLog'
 export interface BoardHeatmapProps {
   onOpenBoard: (blockCode: string, name: string) => void
   className?: string
+  renderSpatial?: (cells: TreemapCell[], metric: HeatAreaMetric) => ReactNode
 }
 
 interface HeatmapResp {
@@ -274,7 +275,7 @@ function fmtClock(iso: string | null | undefined): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-export default function BoardHeatmap({ onOpenBoard, className }: BoardHeatmapProps) {
+export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: BoardHeatmapProps) {
   const { ref, chartRef } = useECharts()
   const [btype, setBtype] = useState<BoardType>('industry')
   const [areaMetric, setAreaMetric] = useState<HeatAreaMetric>('volume')
@@ -391,7 +392,8 @@ export default function BoardHeatmap({ onOpenBoard, className }: BoardHeatmapPro
     // 画不出来(空/全 0 面积)时不 setOption: 否则 ECharts 画一张空图 + 旧图残留,
     // 页面上就是一个没有说明的空白框。量能全缺(volumeUnavailable)同样不画 ——
     // 那张"全等权保底面积"的图挂在「面积:量能」标签下会被读成量能。
-    if (!chart || volumeUnavailable || !hasDrawableArea(cells)) return
+    // 3D 模式(renderSpatial)下 canvas 已卸载, 切回平面时会重挂 —— 依赖它保证重绘。
+    if (!chart || renderSpatial || volumeUnavailable || !hasDrawableArea(cells)) return
     chart.setOption(
       {
         // 画布底色显式给(不依赖主题是否注册成功): 图表区比外壳更空一档
@@ -448,7 +450,7 @@ export default function BoardHeatmap({ onOpenBoard, className }: BoardHeatmapPro
       const d = params?.data as unknown as TreemapCell | undefined
       if (d?.blockCode) onOpenRef.current(d.blockCode, d.name)
     })
-  }, [cells, chartRef, volumeUnavailable])
+  }, [cells, chartRef, volumeUnavailable, renderSpatial])
 
   const stale = Boolean(error) && fresh
   /**
@@ -664,6 +666,9 @@ export default function BoardHeatmap({ onOpenBoard, className }: BoardHeatmapPro
         >
           <span>{items.length} 个板块的成交额全部缺失，面积无法区分板块 —— 已停绘，避免把保底面积误读成量能。</span>
           <span className="text-[12px]">可切到「面积:等权」看涨跌分布，或稍后点刷新重试。</span>
+          {renderSpatial && (
+            <span className="text-[12px]">3D 地形同样以面积表示量能，量能全缺时暂不绘制。</span>
+          )}
           <button
             type="button"
             onClick={() => setAreaMetric('equal')}
@@ -672,6 +677,8 @@ export default function BoardHeatmap({ onOpenBoard, className }: BoardHeatmapPro
             切换面积:等权
           </button>
         </div>
+      ) : drawable && cells && renderSpatial ? (
+        renderSpatial(cells, areaMetric)
       ) : drawable ? (
         <div ref={ref} data-testid="heatmap-canvas" style={{ height: CHART_HEIGHT }} className="w-full" />
       ) : awaiting ? (

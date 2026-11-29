@@ -252,8 +252,8 @@ export interface CopilotRunDetail {
   steps: CopilotRunStep[]
 }
 
-export const getCopilotRunDetail = (runId: string, signal?: AbortSignal) =>
-  fetchAPI<CopilotRunDetail>(`/copilot/runs/${encodeURIComponent(runId)}`, { signal })
+export const getCopilotRunDetail = (runId: string, signal?: AbortSignal, refresh = false) =>
+  fetchAPI<CopilotRunDetail>(`/copilot/runs/${encodeURIComponent(runId)}`, { signal, cacheMode: refresh ? 'reload' : undefined })
 
 /** 成本看板（P3）：按日/按模型/按用户聚合 token 与估算费用。 */
 export interface CopilotCostBucket {

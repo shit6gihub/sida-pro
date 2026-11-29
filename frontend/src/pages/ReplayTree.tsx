@@ -11,7 +11,8 @@
  *  - 封单额/流通市值比表内未存 → 显式无数据; 分层晋级率不做前端现算;
  *  - 去卡片化: hairline 分隔, 无 Card 包裹; 买红卖绿; 数字 tabular-nums; 金额走 toAmount。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import ReplayTreeSpatial from './ReplayTreeSpatial'
 import { useNavigate } from 'react-router-dom'
 import { GitBranch, RefreshCw } from 'lucide-react'
 import {
@@ -73,16 +74,20 @@ export default function ReplayTreePage() {
   const [treeDate, setTreeDate] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [showSpatial, setShowSpatial] = useState(false)
+  const request = useRef({ version: 0 })
 
   const loadTree = useCallback(async (date?: string) => {
+    const version = ++request.current.version
     setLoading(true)
     setError('')
     try {
-      setTree(await marketReplayApi.tree(date))
+      const response = await marketReplayApi.tree(date)
+      if (version === request.current.version) setTree(response)
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : t('common.loadFailed'))
+      if (version === request.current.version) setError(e instanceof Error ? e.message : t('common.loadFailed'))
     } finally {
-      setLoading(false)
+      if (version === request.current.version) setLoading(false)
     }
   }, [t])
 
@@ -95,7 +100,9 @@ export default function ReplayTreePage() {
   }, [])
 
   useEffect(() => {
-    loadTree(treeDate)
+    const state = request.current
+    void loadTree(treeDate)
+    return () => { state.version++ }
   }, [loadTree, treeDate])
 
   useEffect(() => {
@@ -185,7 +192,8 @@ export default function ReplayTreePage() {
               {tree.quality && tree.quality !== 'ok' ? ` · ${t('replayTree.quality')} ${tree.quality}` : ''}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" className="min-h-11" aria-expanded={showSpatial} onClick={() => setShowSpatial(value => !value)}>{showSpatial ? '收起梯队回放' : '3D 梯队回放'}</Button>
             {treeDate && (
               <Button
                 size="sm"
@@ -211,6 +219,12 @@ export default function ReplayTreePage() {
           </div>
         </div>
       </div>
+
+      {showSpatial && (loading ? (
+        <p role="status" className="text-[14px] text-muted-foreground">正在读取所选交易日…</p>
+      ) : error ? (
+        <p role="status" className="text-[14px] text-destructive">所选交易日读取失败，请重试。</p>
+      ) : <ReplayTreeSpatial tree={tree} series={seriesItems} selectDate={setTreeDate} openStock={pick} />)}
 
       {/* 三池概览(hairline 单行段, 无卡片) */}
       <section>

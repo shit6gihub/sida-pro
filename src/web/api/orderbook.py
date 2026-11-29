@@ -52,11 +52,17 @@ thsdk 未安装时引擎模块级软依赖自动置 None, 本接口返回 availa
 穿透实时的成功路径仍与改造前逐字段一致(不新增 source/as_of)。
 """
 import logging
+import re
 import time
+from math import isfinite
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy.orm import Session
+
+from src.web.api.auth import get_current_user
+from src.web.database import get_db
 
 from src.core import orderbook_engine
 from src.core import orderbook_snapshot
@@ -522,6 +528,81 @@ def orderbook_img(
     return get_img_orderbook(
         symbol, user_id=_scope_user_id(request), as_of=as_of, limit=limit
     )
+
+
+def _depth_symbol_key(symbol: str) -> str | None:
+    """symbol → 快照入库键(THS 前缀)。
+
+    USSH 是本模块 `_normalize_symbol` 的旧风格前缀，快照从不按它入库
+    (`orderbook_snapshot._ths_key` → `orderbook_engine.to_ths_code` 只产
+    USZA/USHA/USBJ/USTM 系)，所以这里统一折算成 USHA，避免同一标的因
+    前缀不同读不到快照。无法识别返回 None。
+    """
+    match = re.fullmatch(r"(US(?:ZA|HA|BJ|TM)|USSH)?([0-9]{6})", symbol.strip().upper())
+    if not match:
+        return None
+    prefix, digits = match.group(1), match.group(2)
+    if prefix == "USSH":
+        return f"USHA{digits}"
+    if prefix:
+        return f"{prefix}{digits}"
+    return orderbook_engine.to_ths_code(digits)
+
+
+def orderbook_depth_snapshot(symbol: str) -> dict:
+    """Read the saved rolling window without polling the upstream feed."""
+    key = _depth_symbol_key(symbol)
+    snap = orderbook_snapshot.read_snapshot(key) if key else None
+    frames: dict[float, dict] = {}
+    for raw in (snap or {}).get("frames", [])[-48:]:
+        if not isinstance(raw, dict):
+            continue
+        ts = raw.get("ts")
+        if type(ts) not in (float, int) or not isfinite(ts) or ts <= 0:
+            continue
+        levels = []
+        for side in ("bid", "ask"):
+            entries = raw.get(f"{side}_levels")
+            if not isinstance(entries, list):
+                continue
+            seen: set[int] = set()
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                rank, price, sizes = entry.get("orderlevel"), entry.get("price"), entry.get("ordersque")
+                if type(rank) is not int or not 1 <= rank <= 10 or rank in seen:
+                    continue
+                if type(price) not in (float, int) or not isfinite(price) or price <= 0:
+                    continue
+                if not isinstance(sizes, list) or not sizes or not all(type(n) is int and n >= 0 for n in sizes):
+                    continue
+                seen.add(rank)
+                levels.append({"side": side, "rank": rank, "price": price, "hands": sum(sizes)})
+        if levels:
+            frames[ts] = {"ts": ts, "levels": levels}
+    return {
+        "available": bool(frames),
+        "source": (snap or {}).get("source") if frames else None,
+        "as_of": (snap or {}).get("latest_ts") if frames else None,
+        "snapshot_age_sec": (snap or {}).get("snapshot_age_sec"),
+        "stale_after_sec": orderbook_snapshot.stale_threshold_sec(),
+        "frames": [frames[ts] for ts in sorted(frames)],
+    }
+
+
+@router.get("/depth")
+def orderbook_depth(
+    symbol: str = Query(..., max_length=12),
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Bounded historical depth projection for the L2 workbench."""
+    from src.core.hv_api_log import log_high_value_call
+    from src.core.permissions import PERM_VIEW_L2, enforce_perm
+
+    enforce_perm(user, PERM_VIEW_L2, db)
+    log_high_value_call(db, user, "orderbook_depth", symbol)
+    return orderbook_depth_snapshot(symbol)
 
 
 @router.get("/{symbol}")
