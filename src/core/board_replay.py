@@ -1,7 +1,7 @@
 """Read historical terrain from the existing two-minute board sampler."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -48,7 +48,11 @@ def read_replay(
     params: dict[str, Any] = {"d": day, "bt": board_type, "lim": limit + 1, "source": _SOURCE}
     if cursor is not None:
         condition = "AND ts <= :cursor" if inclusive else "AND ts < :cursor"
-        params["cursor"] = cursor.astimezone(_CST).replace(tzinfo=None)
+        # 前端把帧时刻经 Date.parse/toISOString 往返，只剩毫秒；库里是微秒。若按毫秒边界
+        # 直接比较，用户点的那一帧会被判为"晚于游标"而落到上一帧。采样间隔 120s，
+        # 给 inclusive 游标 1s 容差不会跨帧，只是把同一帧的微秒补齐。
+        bound = cursor.astimezone(_CST).replace(tzinfo=None)
+        params["cursor"] = bound + timedelta(seconds=1) if inclusive else bound
     dates = db.execute(text(f"""
         SELECT DISTINCT ts FROM board_anomaly_snapshots
         WHERE trade_date = :d AND board_type = :bt {condition}
