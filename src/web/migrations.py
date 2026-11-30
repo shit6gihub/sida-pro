@@ -7581,7 +7581,9 @@ def _m254_session_validation(conn: Connection) -> None:
         CREATE INDEX IF NOT EXISTS ix_decision_research_observations_user
         ON decision_research_observations (user_id, created_at DESC, id DESC)
     """))
-    backfill_close_samples(conn)
+    # 基线/裁剪库可能没有采样表(m246 才建), 没有可回填的样本就跳过, 不阻断启动迁移。
+    if _has_table(conn, "board_anomaly_snapshots"):
+        backfill_close_samples(conn)
 
 
 def _m252_national_team_holder_registry(conn: Connection) -> None:
