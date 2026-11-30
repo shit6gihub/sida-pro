@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchAPI } from '@sida/api'
 import { Button } from '@sida/base-ui/components/ui/button'
 import { buildPalette, type BoardSpatialSnapshot } from '@sida/biz-ui/components/dashboard/BoardHeatmap'
@@ -7,6 +7,7 @@ import { ANOMALY_LABEL, formatHeatPct, hasUsableVolume, toTreemapCells, type Ano
 import { safeMoneyUnsigned } from '@/lib/format'
 import { navBackState } from '@/lib/nav-back'
 import { legacySymbolTarget } from '@/lib/navigation'
+import { boardRotationPath } from '@/lib/board-rotation-replay'
 import BoardTerrain, { type BoardFrame } from './BoardTerrain'
 
 interface ReplayItem extends BoardHeatItem {
@@ -41,7 +42,7 @@ function snapshotFor(data: BoardArchiveResponse, count: number, missingVolume: b
   }
 }
 
-export default function BoardArchive() {
+export default function BoardArchive({ mayCreateObservation = false }: { mayCreateObservation?: boolean } = {}) {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const type = params.get('type') === 'concept' ? 'concept' : 'industry'
@@ -149,6 +150,12 @@ export default function BoardArchive() {
                       `/ai-copilot?${new URLSearchParams({ date, archive: '1', q: `复盘 ${date} ${name}（${id}），以北京时间 ${anchor} 的通达信板块快照为研究锚点。${evidence}请列出证据及其实际时间，明确哪些数据只反映日终或当前状态。` })}`,
                       { state: returnState(id, time) },
                     )}>带入参谋</Button>
+                    <Button asChild variant="outline" className="min-h-11">
+                      <Link to={boardRotationPath(type, date, id)}>查看板块轮动</Link>
+                    </Button>
+                    {mayCreateObservation && <Button asChild variant="outline" className="min-h-11">
+                      <Link to={`/decision-ledger?${new URLSearchParams({ boardType: type, board: id, at: new Date(time).toISOString() })}`}>添加次日验证</Link>
+                    </Button>}
                   </div>
                 )
               }} />

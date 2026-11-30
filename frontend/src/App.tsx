@@ -708,12 +708,12 @@ function App() {
               <Route path="/quote/:symbol" element={<LegacyQuoteSymbolRedirect />} />
               <Route path="/l2" element={<LegacyL2Redirect />} />
               {/* P1-1: 板块热力图(view_heatmap 权限) */}
-              <Route path="/heatmap" element={<PermGuard perm="view_heatmap" myPerms={myPerms}><WorkbenchDestination><HeatmapPage /></WorkbenchDestination></PermGuard>} />
+              <Route path="/heatmap" element={<PermGuard perm="view_heatmap" myPerms={myPerms}><WorkbenchDestination><HeatmapPage mayCreateObservation={Boolean(myPerms?.has('view_quotes'))} /></WorkbenchDestination></PermGuard>} />
               <Route path="/indexes" element={<PermGuard perm="view_quotes" myPerms={myPerms}><IndexesPage /></PermGuard>} />
               {/* 口径对照(2026-09-18): 三套主力资金口径并排, 消歧不合并(pro 档) */}
               <Route path="/caliber-compare" element={<PermGuard perm="view_forecast" myPerms={myPerms}><CaliberComparePage /></PermGuard>} />
               {/* 决策账本(2026-09-18): 登录即可看 —— 后端 /api/decisions/* 也只要求登录 */}
-              <Route path="/decision-ledger" element={<DecisionLedgerPage />} />
+              <Route path="/decision-ledger" element={<WorkbenchDestination><DecisionLedgerPage showResearch={Boolean(myPerms?.has('view_heatmap') && myPerms.has('view_quotes'))} /></WorkbenchDestination>} />
               <Route path="/theme-mood" element={<PermGuard perm="view_quotes" myPerms={myPerms}><ThemeMoodPage /></PermGuard>} />
               {/* 个股工作台三合一(Task 2, 2026-09-13): 指数/板块详情并入工作台
                   (同路由内切 ?type=index|board); 正文由 Task 7 抽成 IndexBody/BoardBody */}
