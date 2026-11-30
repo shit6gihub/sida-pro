@@ -246,7 +246,11 @@ def test_api_backfill_route_registered():
 
     paths = {}
     for r in router.routes:
-        paths.setdefault(r.path, set()).update(getattr(r, "methods", set()) or set())
+        # 新版 FastAPI 的 include_router 在子路由里留下惰性占位对象(无 path);
+        # 应用层解析后才是真实路径, 这里跳过占位即可。
+        path = getattr(r, "path", None)
+        if path:
+            paths.setdefault(path, set()).update(getattr(r, "methods", set()) or set())
     assert "POST" in paths.get("/backfill", set())
 
 
