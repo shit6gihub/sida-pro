@@ -119,18 +119,19 @@ function RotationFrames({ data, code, selectBoard }: {
 function RotationWindow({ type, days, end, board, onSelect }: {
   type: RotationType; days: number; end: string; board: string; onSelect: (code: string) => void
 }) {
-  const [initialBoard] = useState(board)
   const [response, setResponse] = useState<RotationReplay>()
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
+    // 后端只对"当前跟踪的板块"返回完整排名序列, 所以换板块必须重取;
+    // 旧响应留在 state 里, 重取期间不会闪回"正在读取"。
     let active = true
-    loadRotation(type, days, end, initialBoard).then(
+    loadRotation(type, days, end, board).then(
       data => { if (active) setResponse(data) },
       () => { if (active) setFailed(true) },
     )
     return () => { active = false }
-  }, [attempt, days, end, initialBoard, type])
+  }, [attempt, board, days, end, type])
 
   if (failed) return <div className="space-y-2">
     <p role="alert" className="text-[14px] text-muted-foreground">轮动数据读取失败。</p>

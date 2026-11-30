@@ -61,10 +61,17 @@ def number(value: Any) -> float | None:
 
 
 def read_anchor(db: Session, board_type: str, code: str, at: datetime) -> dict | None:
+    # 归档深链把帧时刻按毫秒序列化(Date.parse→toISOString), 库里是按微秒存的采样时间;
+    # 精确等值会把用户点的那一帧判成"没记录过"。采样间隔 120s, ±1s 窗口不会跨帧,
+    # 只用来吸收精度损失(board_replay 的 through 游标用同一套理由)。
+    centre = at.replace(tzinfo=None)
     row = db.execute(text("""
         SELECT name, ts, change_pct, amount FROM board_anomaly_snapshots
-        WHERE trade_date = :d AND board_type = :bt AND block_code = :code AND ts = :at
-    """), {"d": at.strftime("%Y%m%d"), "bt": board_type, "code": code, "at": at.replace(tzinfo=None)}).mappings().first()
+        WHERE trade_date = :d AND board_type = :bt AND block_code = :code
+          AND ts BETWEEN :lo AND :hi
+        ORDER BY ts DESC LIMIT 1
+    """), {"d": at.strftime("%Y%m%d"), "bt": board_type, "code": code,
+           "lo": centre - timedelta(seconds=1), "hi": centre + timedelta(seconds=1)}).mappings().first()
     return {
         "name": row["name"] or code, "snapshot_at": as_local(row["ts"]).isoformat(),
         "snapshot_pct": number(row["change_pct"]), "snapshot_amount": number(row["amount"]),

@@ -85,6 +85,13 @@ def test_rejects_an_unrecorded_timestamp_and_naive_clock(db):
     assert exc.value.status_code == 422
 
 
+def test_accepts_millisecond_round_trip_of_an_archived_instant(db):
+    """归档深链按毫秒序列化(Date.parse→toISOString), 库内是微秒采样 → 同一帧必须命中。"""
+    saved = create_observation(_draft(snapshot_at="2026-11-20T05:10:00.123Z"), SimpleNamespace(id="alice"), db)
+    assert saved["snapshot_at"] == "2026-11-20T13:10:00+08:00"
+    assert saved["snapshot_pct"] == 1.1
+
+
 def test_next_trading_day_uses_close_window_and_independent_evidence(db):
     record = create_observation(_draft(), SimpleNamespace(id="alice"), db)
     pending = read_outcome(db, record, now=datetime.fromisoformat("2026-11-23T15:03:00+08:00"))
