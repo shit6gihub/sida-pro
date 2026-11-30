@@ -266,7 +266,8 @@ export function mountSpatialScene(host: HTMLElement, pick: (id: string) => void,
       schedule()
       return
     }
-    if (stage && !focus) bounds.min.y = Math.min(bounds.min.y, stage.floorY - .18)
+    if (stage?.floorY !== undefined && !focus) bounds.min.y = Math.min(bounds.min.y, stage.floorY - .18)
+    else if (kind === 'terrain' && !focus) bounds.min.y = Math.min(bounds.min.y, 0)
     bounds.getCenter(aim)
     const size = bounds.getSize(point)
     const halfExtent = (axis: Vector3) =>
