@@ -15,6 +15,7 @@ import {
 import { Button } from '@sida/base-ui/components/ui/button'
 import ErrorState from '@/components/ErrorState'
 import PremarketLedgerSection from '@/components/PremarketLedgerSection'
+import SessionValidationSection from '@/components/SessionValidationSection'
 import { StockLabel } from '@/components/StockLabel'
 import {
   contextSummary,
@@ -54,7 +55,7 @@ import {
  */
 const LOG_PAGE = 20
 
-export default function DecisionLedger() {
+export default function DecisionLedger({ showResearch = false }: { showResearch?: boolean } = {}) {
   const [stats, setStats] = useState<DecisionStatsResponse | null>(null)
   const [log, setLog] = useState<DecisionLogResponse | null>(null)
   const [hitRate, setHitRate] = useState<SignalHitRateResponse | null>(null)
@@ -153,6 +154,8 @@ export default function DecisionLedger() {
           刷新
         </Button>
       </div>
+
+      {showResearch && <SessionValidationSection />}
 
       {/* 首屏门控(2026-10-10 加载韧性): 加载中显式提示 / 硬失败(核心 stats/log 取不到)显式错误态
           + 重试 —— 不留空表冒充「无数据」, 也不无限转圈。部分失败(仍有 stats)沿用下方行内横幅。 */}

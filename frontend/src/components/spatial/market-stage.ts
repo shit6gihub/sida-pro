@@ -7,19 +7,42 @@ import type { SpatialModel } from './model'
 
 export type MarketStage = 'terrain' | 'depth'
 
-export function createMarketStage(kind: MarketStage) {
-  const terrain = kind === 'terrain'
+function createTerrainStage() {
   const stage = new Group()
-  const width = terrain ? 21.4 : 18.8
-  const length = terrain ? 13.4 : 11.8
-  const floorY = terrain ? -2.18 : -.09
+  // The outline is the zero-return reference. Leave both sides open for the bars.
+  const corners = [new Vector3(-10.6, 0, -6.45), new Vector3(10.6, 0, -6.45),
+    new Vector3(10.6, 0, 6.45), new Vector3(-10.6, 0, 6.45)]
+  const geometry = new BufferGeometry().setFromPoints(
+    corners.flatMap((corner, index) => [corner, corners[(index + 1) % corners.length]]),
+  )
+  const material = new LineBasicMaterial({ transparent: true, opacity: .36, depthWrite: false })
+  stage.add(new LineSegments(geometry, material))
+  return {
+    object: stage,
+    floorY: undefined,
+    update(model: SpatialModel) { stage.visible = model.blocks.length > 0 },
+    theme(_background: Color, ink: Color, _accent: Color) { material.color.copy(ink) },
+    dispose() {
+      geometry.dispose()
+      material.dispose()
+    },
+  }
+}
+
+export function createMarketStage(kind: MarketStage) {
+  if (kind === 'terrain') return createTerrainStage()
+
+  const stage = new Group()
+  const width = 18.8
+  const length = 11.8
+  const floorY = -.09
   const floorGeometry = new PlaneGeometry(width, length)
   const slabGeometry = new RoundedBoxGeometry(width + .12, .25, length + .12, 2, .12)
   const shadowGeometry = new PlaneGeometry(width * 1.5, length * 1.65)
   const railGeometry = new BufferGeometry()
   const frameGeometry = new BufferGeometry()
   const slabMaterial = new MeshBasicMaterial()
-  const railMaterial = new LineBasicMaterial({ transparent: true, opacity: terrain ? .36 : .52, depthWrite: false })
+  const railMaterial = new LineBasicMaterial({ transparent: true, opacity: .52, depthWrite: false })
   const frameMaterial = new LineBasicMaterial({ transparent: true, opacity: .72, depthWrite: false })
   const floorMaterial = new ShaderMaterial({
     uniforms: {
@@ -81,17 +104,10 @@ export function createMarketStage(kind: MarketStage) {
   shadow.position.set(.42, floorY - .281, -.62)
   const rail = new LineSegments(railGeometry, railMaterial)
   const frame = new LineSegments(frameGeometry, frameMaterial)
-  if (terrain) {
-    const corners = [new Vector3(-10.6, 0, -6.45), new Vector3(10.6, 0, -6.45),
-      new Vector3(10.6, 0, 6.45), new Vector3(-10.6, 0, 6.45)]
-    railGeometry.setFromPoints(corners.flatMap((corner, index) => [corner, corners[(index + 1) % corners.length]]))
-  }
   const historicalRows = new Float32BufferAttribute(4 * 2 * 3, 3)
   const currentRow = new Float32BufferAttribute(6 * 3, 3)
-  if (!terrain) {
-    railGeometry.setAttribute('position', historicalRows)
-    frameGeometry.setAttribute('position', currentRow)
-  }
+  railGeometry.setAttribute('position', historicalRows)
+  frameGeometry.setAttribute('position', currentRow)
   rail.frustumCulled = frame.frustumCulled = false
   stage.add(floor, deck, shadow, rail, frame)
 
@@ -100,7 +116,6 @@ export function createMarketStage(kind: MarketStage) {
     floorY,
     update(model: SpatialModel) {
       stage.visible = model.blocks.length > 0
-      if (terrain) return
       const rows = [...new Set(model.blocks.map(block => block.center[2]))]
       const x = width / 2 - .55
       const y = floorY + .018

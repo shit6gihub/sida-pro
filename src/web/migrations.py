@@ -7541,6 +7541,51 @@ def _m253_board_replay_snapshot_name(conn: Connection) -> None:
     ))
 
 
+def _m254_session_validation(conn: Connection) -> None:
+    from src.core.session_validation import backfill_close_samples
+
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS board_research_close (
+            trade_date VARCHAR(8) NOT NULL,
+            board_type VARCHAR(16) NOT NULL,
+            block_code VARCHAR(32) NOT NULL,
+            name VARCHAR(64),
+            ts TIMESTAMP NOT NULL,
+            change_pct DOUBLE PRECISION NOT NULL,
+            PRIMARY KEY (trade_date, board_type, block_code)
+        )
+    """))
+    conn.execute(text("""
+        CREATE INDEX IF NOT EXISTS ix_board_research_close_history
+        ON board_research_close (board_type, block_code, trade_date)
+    """))
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS decision_research_observations (
+            id VARCHAR(36) PRIMARY KEY,
+            user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            trade_date VARCHAR(10) NOT NULL,
+            board_type VARCHAR(16) NOT NULL,
+            block_code VARCHAR(32) NOT NULL,
+            name VARCHAR(64) NOT NULL,
+            snapshot_at VARCHAR(40) NOT NULL,
+            snapshot_pct DOUBLE PRECISION,
+            snapshot_amount DOUBLE PRECISION,
+            operator VARCHAR(3) NOT NULL CHECK (operator IN ('gte', 'lte')),
+            threshold DOUBLE PRECISION NOT NULL,
+            symbol VARCHAR(6),
+            note VARCHAR(400) NOT NULL,
+            created_at VARCHAR(40) NOT NULL
+        )
+    """))
+    conn.execute(text("""
+        CREATE INDEX IF NOT EXISTS ix_decision_research_observations_user
+        ON decision_research_observations (user_id, created_at DESC, id DESC)
+    """))
+    # 基线/裁剪库可能没有采样表(m246 才建), 没有可回填的样本就跳过, 不阻断启动迁移。
+    if _has_table(conn, "board_anomaly_snapshots"):
+        backfill_close_samples(conn)
+
+
 def _m252_national_team_holder_registry(conn: Connection) -> None:
     """国家队/机构持有人名单（2026-11-18，加入社保与险资）。
 
@@ -7838,6 +7883,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     # 社保组合 / 险资产品账户的名字无法事先枚举, 从全市场扫描里认出来存这里(2026-11-18)。
     Migration(252, "national_team_holder_registry", _m252_national_team_holder_registry),
     Migration(253, "board_replay_snapshot_name", _m253_board_replay_snapshot_name),
+    Migration(254, "session_validation", _m254_session_validation),
 )
 
 

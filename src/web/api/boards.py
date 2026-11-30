@@ -19,13 +19,14 @@ import time
 from datetime import date as Date
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, func, text
 from sqlalchemy.orm import Session
 
 from src.core.quote_snapshots import in_trading_window
+from src.core.permissions import PERM_VIEW_HEATMAP
 from src.core import tdx_boards
 from src.core.thsdk_board import (
     _extract_block_metrics,
@@ -34,6 +35,7 @@ from src.core.thsdk_board import (
     fetch_block_detail,
     fetch_block_snapshots,
 )
+from src.web.api._authz import require_perm
 from src.web.database import get_db
 from src.web.models import Board, BoardDaily
 
@@ -425,6 +427,20 @@ def board_anomalies(
         "items": items,
         "note": note,
     }
+
+
+@router.get("/rotation-replay", dependencies=[Depends(require_perm(PERM_VIEW_HEATMAP))])
+def board_rotation_replay(
+    type: Literal["industry", "concept"] = Query("industry"),
+    days: int = Query(10, ge=5, le=20),
+    end: Date | None = Query(None, ge=Date(1990, 12, 19)),
+    board: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,32}$"),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read consecutive market sessions, leaving absent close samples as gaps."""
+    from src.core.board_rotation_replay import read_rotation_replay
+
+    return read_rotation_replay(db, type, days, end, board)
 
 
 @router.get("/replay")
