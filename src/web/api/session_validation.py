@@ -16,7 +16,7 @@ from src.core.trading_calendar import is_trading_day
 from src.db.models import User
 from src.web.api._authz import require_perm
 from src.web.api.auth import get_current_user
-from src.web.database import get_db
+from src.web.database import get_db, get_write_db
 
 router = APIRouter(
     prefix="/research-observations",
@@ -60,7 +60,9 @@ def list_observations(
 
 @router.post("")
 def create_observation(
-    body: ObservationInput, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+    # 写入必须固定主库: 读路由会话的 SELECT 会钉在只读副本上, 随后的 INSERT 落到另一个连接,
+    # 既读不到刚写的行, 也违背"读己之写"。
+    body: ObservationInput, user: User = Depends(get_current_user), db: Session = Depends(get_write_db),
 ) -> dict:
     observation_id = str(body.id)
     existing = _find(db, user.id, observation_id)
