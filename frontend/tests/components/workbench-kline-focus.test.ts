@@ -14,6 +14,7 @@ const read = (p: string) => readFileSync(resolve(root, p), 'utf-8')
 
 const workbench = read('src/pages/StockWorkbench.tsx')
 const app = read('src/App.tsx')
+const stylesheet = read('src/index.css')
 
 describe('P0-1 个股工作台: 右栏默认折叠 + 宽度全部给 K 线', () => {
   it('右栏有折叠开关, 且默认值是"折叠"(只有显式存过 1 才展开)', () => {
@@ -36,7 +37,10 @@ describe('P0-1 个股工作台: 右栏默认折叠 + 宽度全部给 K 线', () 
   })
 
   it('容器放开 1500px 上限(工作台独占整宽)', () => {
-    expect(workbench).toContain('mx-auto min-w-0 max-w-none')
+    expect(workbench).toMatch(/className="page-container\b[^"]*\bmin-w-0\b/)
+    const containers = [...stylesheet.matchAll(/\.page-container\s*\{([^}]+)\}/g)]
+    expect(containers.length).toBeGreaterThan(0)
+    for (const [, rules] of containers) expect(rules).not.toMatch(/\bmax-width\s*:|\bmax-w-/)
     expect(workbench).not.toContain('max-w-[1500px]')
   })
 })

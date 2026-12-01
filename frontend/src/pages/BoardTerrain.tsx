@@ -103,18 +103,23 @@ export function boardReplayEvents(frames: readonly BoardFrame[], archived = fals
   }).reverse().slice(0, 8)
 }
 
-export default function BoardTerrain({ cells, metric, snapshot, onOpen, archive, renderArchiveActions }: {
+export default function BoardTerrain({ cells, metric, snapshot, onOpen, archive, initialBoard, renderArchiveActions }: {
   cells: readonly TreemapCell[]
   metric: HeatAreaMetric
   snapshot: BoardSpatialSnapshot
   onOpen: (id: string, at?: number) => void
-  archive?: { frames: readonly BoardFrame[]; layout: readonly TreemapCell[]; intervalSeconds: number; initialBoard?: string }
+  initialBoard?: string
+  archive?: { frames: readonly BoardFrame[]; layout: readonly TreemapCell[]; intervalSeconds: number; initialBoard?: string; initialCursor?: number }
   renderArchiveActions?: (id: string, at: number, cell: TreemapCell) => React.ReactNode
 }) {
   const [recorded, setRecorded] = useState<readonly BoardFrame[]>([])
   const [layout, setLayout] = useState<{ day: string; cells: readonly TreemapCell[] }>()
-  const [selectedId, setSelectedId] = useState(archive?.initialBoard)
-  const [focusRequest, setFocusRequest] = useState<{ id: string }>()
+  const initialSelection = archive?.initialBoard ?? initialBoard
+  const [selectedId, setSelectedId] = useState(initialSelection)
+  const [focusRequest, setFocusRequest] = useState<{ id: string } | undefined>(() => {
+    if (!initialSelection || (archive && archive.initialCursor == null)) return undefined
+    return { id: initialSelection }
+  })
   const [showReference, setShowReference] = useState(false)
   const time = cells.length && snapshot.live && !snapshot.updateFailed && snapshot.asOf ? Date.parse(snapshot.asOf) : NaN
   const previous = recorded[recorded.length - 1]
@@ -125,7 +130,7 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen, archive,
     setRecorded([...(sameDay ? recorded.slice(-59) : []), { time, cells, snapshot }])
   }
 
-  const replay = useFrameReplay(archive?.frames ?? recorded)
+  const replay = useFrameReplay(archive?.frames ?? recorded, archive?.initialCursor)
   const frame = replay.frames[replay.cursor]
   const isLive = !archive && replay.following
   const displayed = isLive ? cells : frame?.cells ?? cells

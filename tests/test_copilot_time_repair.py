@@ -645,8 +645,9 @@ def test_partial_block_with_half_readings_counts_as_data():
     assert bf["unknown"] == ["indices_flow"]
 
 
-def test_market_scan_block_skips_future_row():
+def test_market_scan_block_skips_future_row(monkeypatch):
     """三榜块：未来日期的脏行不许被选成「最新」。"""
+    monkeypatch.setattr(ss, "now_cn", lambda: CLOSED)
     db, _, engine = _sqlite_db()
     try:
         from src.db.models import MarketScanRank

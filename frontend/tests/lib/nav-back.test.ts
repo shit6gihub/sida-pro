@@ -46,8 +46,8 @@ describe('全仓钉子: 每个进行情页的入口都要带来路', () => {
 
   it.each(ENTRY_FILES)('%s (%s) 的跳转都带 navBackState', (file) => {
     const src = read(file)
-    // 所有 "/stocks/ 或 /boards/ 的 navigate 调用
-    const calls = src.match(/navigate\(`\/(stocks|boards)\/[^`]*`[^)]*\)/g) || []
+    // 既保留直接行情路线，也覆盖已改用统一路由构造器的板块下钻。
+    const calls = src.match(/navigate\(\s*(?:`\/(?:stocks|boards)\/[^`]*`|legacySymbolTarget\([^)]*\))[^)]*\)/g) || []
     expect(calls.length).toBeGreaterThan(0)
     const bare = calls.filter((c) => !c.includes('navBackState('))
     expect(bare, `裸跳转(无来路)会让用户回不去:\n${bare.join('\n')}`).toEqual([])
