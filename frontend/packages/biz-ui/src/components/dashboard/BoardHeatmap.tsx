@@ -169,6 +169,7 @@ function applyLabelTiers(chart: EChartsType, cells: TreemapCell[], groups: Retur
     const model = (chart as unknown as { getModel?: () => EcLayoutProbe | undefined }).getModel?.()
     const nodes = model?.getSeriesByIndex?.(0)?.getData?.()?.tree?.root?.children
     const rect = (node: LayoutNode, parent?: LayoutNode) => {
+      // ECharts 6.1 给每个节点建立局部 group，叶子的局部 x/y 要加所属分区的 x/y。
       const layout = node.getLayout?.()
       const offset = parent?.getLayout?.()
       return { x: Number(layout?.x) + (offset?.x ?? 0), y: Number(layout?.y) + (offset?.y ?? 0),
@@ -243,6 +244,16 @@ export function buildPalette(): HeatPalette {
     labelLight: '#ffffff',
     // 图表实际底色(第一遍估算用; 二遍会用画布实测像素覆盖)
     surface: '#ffffff',
+  }
+}
+
+function readHeatmapTheme() {
+  return {
+    palette: buildPalette(),
+    canvas: hslaVar('--chart-canvas', '240 20% 3.5%'),
+    groupSurface: hslaVar('--s2', '225 35% 97%'),
+    ink: hslaVar('--foreground', '225 25% 17%'),
+    highlight: hslaVar('--primary', '230 80% 56%'),
   }
 }
 
@@ -321,16 +332,15 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
   const setBtype = (type: BoardType) => overview ? overview.onChange({ type, board: undefined, band: undefined }) : setLocalType(type)
   const setAreaMetric = (metric: HeatAreaMetric) => overview ? overview.onChange({ metric }) : setLocalMetric(metric)
   const detailRef = useRef<HTMLDivElement>(null)
-  const [appearance, setAppearance] = useState(0)
+  const [theme, setTheme] = useState(readHeatmapTheme)
   const grouped = Boolean(overview) && !renderSpatial
   const activeBand = grouped ? overview?.band : undefined
   const selectedCode = grouped ? overview?.board : undefined
   useEffect(() => {
-    if (!grouped) return
-    const observer = new MutationObserver(() => setAppearance(value => value + 1))
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] })
+    const observer = new MutationObserver(() => setTheme(readHeatmapTheme()))
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] })
     return () => observer.disconnect()
-  }, [grouped])
+  }, [])
   const onPickBoard = (code: string, name: string, scroll = true) => {
     if (!grouped || !overview) {
       onOpenBoard(code, name)
@@ -401,9 +411,10 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
    */
   const awaiting = !fresh && error === null
   const items = fresh && data ? data.items : NO_ITEMS
+  const { palette, canvas, groupSurface, ink, highlight } = theme
   const cells = useMemo(
-    () => (fresh && items.length > 0 ? toTreemapCells(items, { palette: buildPalette(), areaMetric }) : null),
-    [fresh, items, areaMetric],
+    () => (fresh && items.length > 0 ? toTreemapCells(items, { palette, areaMetric }) : null),
+    [fresh, items, palette, areaMetric],
   )
 
   const liveMode = fresh && data ? Boolean(data.live) : false
@@ -462,13 +473,7 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
     // 那张"全等权保底面积"的图挂在「面积:量能」标签下会被读成量能。
     // 3D 模式(renderSpatial)下 canvas 已卸载, 切回平面时会重挂 —— 依赖它保证重绘。
     if (!chart || renderSpatial || !hasDrawableArea(viewCells)) return
-    const rootStyle = getComputedStyle(document.documentElement)
-    const canvas = hslaVar('--chart-canvas', '240 20% 3.5%')
-    const groupSurface = `hsl(${rootStyle.getPropertyValue('--s2').trim()})`
-    const ink = `hsl(${rootStyle.getPropertyValue('--foreground').trim()})`
-    const highlight = `hsl(${rootStyle.getPropertyValue('--primary').trim()})`
     const background = parseColorToRgb(canvas)
-    const palette = buildPalette()
     const display = grouped ? viewCells.map(cell => {
       const fill = overviewFill(cell.changePct, palette)
       const rgb = parseColorToRgb(fill)
@@ -541,7 +546,7 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
       const d = params?.data as unknown as TreemapCell | undefined
       if (d?.blockCode) onPickRef.current(d.blockCode, d.name)
     })
-  }, [viewCells, chartRef, grouped, selectedCode, renderSpatial, appearance])
+  }, [viewCells, chartRef, grouped, selectedCode, renderSpatial, palette, canvas, groupSurface, ink, highlight])
 
   const stale = Boolean(error) && fresh
   /**
@@ -599,7 +604,7 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
             <span
               key={v}
               className="h-2.5 w-4 rounded-sm"
-              style={{ backgroundColor: heatCellColor(v, buildPalette(), 3) }}
+              style={{ backgroundColor: heatCellColor(v, palette, 3) }}
               title={`${v > 0 ? '+' : ''}${v}%`}
             />
           ))}
@@ -782,7 +787,7 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
       ) : drawable ? (
         grouped && overview ? (
           <div className="space-y-2">
-            <HeatmapLegend cells={empty} band={activeBand} palette={buildPalette()}
+            <HeatmapLegend cells={empty} band={activeBand} palette={palette}
               onSelect={band => overview.onChange({ band, board: undefined })} />
             <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_16rem]">
               <div ref={ref} data-testid="heatmap-canvas" className="h-[clamp(350px,59dvh,550px)] min-w-0 w-full overflow-hidden rounded-lg xl:h-[clamp(510px,68dvh,880px)]" />
@@ -812,7 +817,7 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
         ) : <div ref={ref} data-testid="heatmap-canvas" style={{ height: CHART_HEIGHT }} className="w-full" />
       ) : grouped && overview && activeBand && empty.length > 0 ? (
         <div className="space-y-2">
-          <HeatmapLegend cells={empty} band={activeBand} palette={buildPalette()}
+          <HeatmapLegend cells={empty} band={activeBand} palette={palette}
             onSelect={band => overview.onChange({ band, board: undefined })} />
           <p role="status" className="rounded-lg bg-s2 p-5 text-[14px] text-muted-foreground">该涨跌幅区间暂无板块。</p>
         </div>

@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react'
 import { Button } from '@sida/base-ui/components/ui/button'
 import { withAlpha } from '@sida/biz-ui/lib/stock-colors'
-import { formatHeatPct, type HeatPalette, type TreemapCell } from '@sida/biz-ui/lib/board-heatmap'
+import { formatHeatPct, heatStepOf, type HeatPalette, type TreemapCell } from '@sida/biz-ui/lib/board-heatmap'
 
 export const heatBands = [
   { key: 'deep-down', label: '≤−3%', swatch: -3 },
@@ -15,24 +15,29 @@ export const heatBands = [
 export type HeatBand = typeof heatBands[number]['key']
 
 export function heatBand(pct: number | null): HeatBand {
-  if (pct == null) return 'missing'
+  if (pct == null || !Number.isFinite(pct)) return 'missing'
+  if (heatStepOf(pct) === 'zero') return 'flat'
   if (pct <= -3) return 'deep-down'
   if (pct < 0) return 'down'
-  if (pct === 0) return 'flat'
   return pct < 3 ? 'up' : 'deep-up'
 }
 
 export function heatGroups(cells: readonly TreemapCell[]) {
-  return [
-    { name: '上涨', cells: cells.filter(cell => cell.changePct != null && cell.changePct > 0) },
-    { name: '下跌', cells: cells.filter(cell => cell.changePct != null && cell.changePct < 0) },
-    { name: '平盘', cells: cells.filter(cell => cell.changePct === 0) },
-    { name: '缺行情', cells: cells.filter(cell => cell.changePct == null) },
-  ].filter(group => group.cells.length > 0)
+  const up: TreemapCell[] = [], down: TreemapCell[] = [], flat: TreemapCell[] = [], missing: TreemapCell[] = []
+  for (const cell of cells) {
+    switch (heatBand(cell.changePct)) {
+      case 'deep-up': case 'up': up.push(cell); break
+      case 'deep-down': case 'down': down.push(cell); break
+      case 'flat': flat.push(cell); break
+      case 'missing': missing.push(cell); break
+    }
+  }
+  return [{ name: '上涨', cells: up }, { name: '下跌', cells: down },
+    { name: '平盘', cells: flat }, { name: '缺行情', cells: missing }].filter(group => group.cells.length > 0)
 }
 
 export function overviewFill(pct: number | null, palette: HeatPalette) {
-  if (pct == null || pct === 0) return palette.neutral
+  if (pct == null || !Number.isFinite(pct) || heatStepOf(pct) === 'zero') return palette.neutral
   return withAlpha(pct > 0 ? palette.up : palette.down, .16 + Math.min(Math.abs(pct) / 3, 1) * .78)
 }
 

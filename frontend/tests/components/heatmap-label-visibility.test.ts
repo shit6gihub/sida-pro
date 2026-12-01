@@ -17,9 +17,9 @@ const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 
 describe('热力图标签: 显不显示按真实尺寸', () => {
   it('第一遍 setOption 之后跑二遍布局(布局前不知道每块多大)', () => {
-    expect(src).toMatch(/applyLabelTiers\(chart, cells/)
     const first = src.indexOf('true,\n    )')
-    const second = src.indexOf('applyLabelTiers(chart, cells')
+    expect(first).toBeGreaterThanOrEqual(0)
+    const second = src.indexOf('applyLabelTiers(chart,', first)
     expect(second).toBeGreaterThan(first)
   })
 
@@ -29,13 +29,13 @@ describe('热力图标签: 显不显示按真实尺寸', () => {
   })
 
   it('叶子数与色块数不等 → 宁可不改(顺序错位会把标签配到别的板块上)', () => {
-    expect(src).toMatch(/leaves\.length !== rects\.length/)
+    expect(src).toMatch(/if \(candidate\?\.length === cells\.length\) rects = candidate/)
   })
 
   it('尺寸档位由纯函数定, 且 0 档渲染空串(只留 tooltip)', () => {
     expect(src).toMatch(/labelTierFor\(r\.w, r\.h\)/)
     expect(src).toMatch(/if \(tier === 0\) return ''/)
-    expect(src).toMatch(/if \(tier === 1\) return `\$\{p\?\.name \?\? ''\}`/)
+    expect(src).toMatch(/if \(tier === 1(?: \|\|[^\n]+)?\) return name/)
   })
 })
 

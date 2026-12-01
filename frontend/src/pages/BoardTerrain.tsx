@@ -114,10 +114,11 @@ export default function BoardTerrain({ cells, metric, snapshot, onOpen, archive,
 }) {
   const [recorded, setRecorded] = useState<readonly BoardFrame[]>([])
   const [layout, setLayout] = useState<{ day: string; cells: readonly TreemapCell[] }>()
-  const [selectedId, setSelectedId] = useState(archive?.initialBoard ?? initialBoard)
+  const initialSelection = archive?.initialBoard ?? initialBoard
+  const [selectedId, setSelectedId] = useState(initialSelection)
   const [focusRequest, setFocusRequest] = useState<{ id: string } | undefined>(() => {
-    const id = archive?.initialCursor != null ? archive.initialBoard : initialBoard
-    return id ? { id } : undefined
+    if (!initialSelection || (archive && archive.initialCursor == null)) return undefined
+    return { id: initialSelection }
   })
   const [showReference, setShowReference] = useState(false)
   const time = cells.length && snapshot.live && !snapshot.updateFailed && snapshot.asOf ? Date.parse(snapshot.asOf) : NaN

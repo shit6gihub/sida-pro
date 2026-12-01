@@ -109,6 +109,30 @@ describe('BoardHeatmap 板块热力图', () => {
     expect(onReplay).toHaveBeenCalledWith('BK0475', '2026-09-10', 'volume')
   })
 
+  it('分组和筛选沿用平盘阈值，且主题切换更新画布色', async () => {
+    const root = document.documentElement
+    const original = root.getAttribute('style')
+    mocks.fetchAPI.mockResolvedValue({ ...RESP, items: RESP.items.map((item, i) => ({
+      ...item, change_pct: [0.004, -0.004, null][i],
+    })) })
+    root.style.setProperty('--s2', '225 35% 97%')
+    try {
+      render(<BoardHeatmap onOpenBoard={vi.fn()} overview={{
+        type: 'industry', metric: 'volume', onChange: vi.fn(), onReplay: vi.fn(),
+      }} />)
+      await screen.findByRole('button', { name: '平盘 2' })
+      const surface = () => mocks.setOption.mock.calls.filter(([, full]) => full).at(-1)?.[0]
+        .series[0].levels[1].upperLabel.backgroundColor
+      expect(lastTreemapData().map(group => group.name)).toEqual(['平盘 · 2', '缺行情 · 1'])
+      expect(surface()).toBe('hsl(225, 35%, 97%)')
+      root.style.setProperty('--s2', '226 20% 18%')
+      await waitFor(() => expect(surface()).toBe('hsl(226, 20%, 18%)'))
+    } finally {
+      if (original === null) root.removeAttribute('style')
+      else root.setAttribute('style', original)
+    }
+  })
+
   it('渲染 treemap series 并标注数据截至日期', async () => {
     mocks.fetchAPI.mockResolvedValue(RESP)
     render(<BoardHeatmap onOpenBoard={vi.fn()} />)
