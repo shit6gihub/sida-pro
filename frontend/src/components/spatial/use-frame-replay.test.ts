@@ -16,6 +16,16 @@ it('holds the chosen frame during rolling updates and jumps to the true latest w
   expect(result.current.frames[result.current.cursor]).toBe(40)
 })
 
+it('opens the archive at the requested frame while keeping the timeline available', () => {
+  const { result } = renderHook(() => useFrameReplay([10, 20, 30, 40], 2))
+  expect(result.current.cursor).toBe(2)
+  expect(result.current.playing).toBe(false)
+  act(() => result.current.seek(0))
+  expect(result.current.frames[result.current.cursor]).toBe(10)
+  act(() => result.current.follow())
+  expect(result.current.frames[result.current.cursor]).toBe(40)
+})
+
 it('replays recorded frames at the selected speed and stops at the recorded end', () => {
   vi.useFakeTimers()
   const { result, rerender } = renderHook(useFrameReplay<number>, { initialProps: [10, 20, 30] })

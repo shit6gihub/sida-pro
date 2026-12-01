@@ -51,6 +51,7 @@ export default function BoardArchive({ mayCreateObservation = false }: { mayCrea
   const before = params.get('before')
   const at = params.get('at')
   const selectedBoard = params.get('board') ?? undefined
+  const focusAnomaly = params.get('focus') === 'anomaly' && !at
   const query = new URLSearchParams({ type })
   if (selectedDate) {
     query.set('date', selectedDate)
@@ -86,9 +87,16 @@ export default function BoardArchive({ mayCreateObservation = false }: { mayCrea
     return { frames, layout: toTreemapCells(data.layout, options) }
   }, [data, metric, missingVolume])
 
+  const boardFrames = focusAnomaly && selectedBoard ? terrain?.frames.map(frame => frame.cells.find(cell => cell.blockCode === selectedBoard)) : undefined
+  const lastAnomaly = boardFrames?.map(cell => Boolean(cell?.anomaly)).lastIndexOf(true) ?? -1
+  const lastBoard = boardFrames?.map(cell => Boolean(cell)).lastIndexOf(true) ?? -1
+  const initialCursor = lastAnomaly >= 0 ? lastAnomaly : lastBoard >= 0 ? lastBoard : undefined
+
   const change = (patch: Record<string, string | null>, resetPage = true) => {
     const next = new URLSearchParams(params)
-    if (resetPage) ['before', 'at', 'board'].forEach(name => next.delete(name))
+    if (resetPage) ['before', 'at'].forEach(name => next.delete(name))
+    if (resetPage && (!focusAnomaly || patch.type)) next.delete('board')
+    if (patch.type) next.delete('focus')
     Object.entries(patch).forEach(([name, value]) => value ? next.set(name, value) : next.delete(name))
     setParams(next, { replace: true })
   }
@@ -121,6 +129,11 @@ export default function BoardArchive({ mayCreateObservation = false }: { mayCrea
       </div>
       {data && at && data.frames.length > 0 && Date.parse(data.frames[data.frames.length - 1].at) !== Date.parse(at)
         && <p role="status" className="text-[12px] text-muted-foreground">所选时刻的快照不可用，已打开此前最近的一帧。</p>}
+      {boardFrames && <p role="status" className="rounded-lg bg-s2 px-3 py-2 text-[12px] text-muted-foreground">
+        {lastAnomaly >= 0 ? '已定位该板块本页最近的已归档异动。'
+          : lastBoard >= 0 ? '本页未发现该板块的异动，已定位其最近可用快照。'
+            : '该板块在此页没有已归档快照，可调整日期或查看全局回放。'}
+      </p>}
       {data && <p className="text-[12px] text-muted-foreground">通达信后台采样，来源不可用时保留原有记录。最多可查询最近 {data.retention_days} 个有采样的交易日。</p>}
       {result?.key !== key ? <p role="status" className="text-[14px] text-muted-foreground">正在读取历史快照…</p>
         : !data ? (
@@ -130,7 +143,7 @@ export default function BoardArchive({ mayCreateObservation = false }: { mayCrea
           : !terrain ? <p role="status" className="text-[14px] text-muted-foreground">该范围暂无已采样的历史快照。</p> : (
             <BoardTerrain key={`${request}:${metric}:${selectedBoard ?? ''}`} cells={[]} metric={metric}
               snapshot={snapshotFor(data, 0, false)}
-              archive={{ ...terrain, initialBoard: selectedBoard, intervalSeconds: data.interval_s }}
+              archive={{ ...terrain, initialBoard: boardFrames && lastBoard < 0 ? undefined : selectedBoard, initialCursor, intervalSeconds: data.interval_s }}
               onOpen={(id, time) => {
                 if (time === undefined) return
                 const target = legacySymbolTarget(id, 'board', '')

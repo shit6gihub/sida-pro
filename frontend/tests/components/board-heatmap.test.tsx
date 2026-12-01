@@ -20,7 +20,7 @@ vi.mock('@sida/biz-ui/hooks/useECharts', () => ({
   }),
 }))
 
-import BoardHeatmap from '@sida/biz-ui/components/dashboard/BoardHeatmap'
+import BoardHeatmap, { type BoardHeatmapProps } from '@sida/biz-ui/components/dashboard/BoardHeatmap'
 
 const RESP = {
   type: 'industry',
@@ -70,6 +70,43 @@ describe('BoardHeatmap 板块热力图', () => {
     mocks.setOption.mockReset()
     mocks.on.mockReset()
     mocks.off.mockReset()
+  })
+
+  it('二维全景按涨跌分组，图例筛选及点选联动保留板块和日期', async () => {
+    mocks.fetchAPI.mockResolvedValue(RESP)
+    const open = vi.fn()
+    const change = vi.fn()
+    const replay = vi.fn()
+    const overview: NonNullable<BoardHeatmapProps['overview']> = {
+      type: 'industry', metric: 'volume', onChange: change, onReplay: replay,
+    }
+    const { rerender } = render(<BoardHeatmap onOpenBoard={open} overview={overview} />)
+    await screen.findByRole('group', { name: '涨跌幅筛选' })
+    expect(lastTreemapData().map(group => group.name)).toEqual(['上涨 · 1', '下跌 · 1', '缺行情 · 1'])
+    fireEvent.click(screen.getByRole('button', { name: '小幅涨 1' }))
+    expect(change).toHaveBeenCalledWith({ band: 'up', board: undefined })
+    rerender(<BoardHeatmap onOpenBoard={open} overview={{ ...overview, band: 'up' }} />)
+    expect(lastTreemapData().map(group => group.name)).toEqual(['上涨 · 1'])
+    const handler = mocks.on.mock.calls.at(-1)?.[1]
+    handler({ data: { blockCode: 'BK0475', name: '半导体' } })
+    expect(change).toHaveBeenCalledWith({ board: 'BK0475' })
+    expect(open).not.toHaveBeenCalled()
+    rerender(<BoardHeatmap onOpenBoard={open} overview={{ ...overview, band: 'up', board: 'BK0475' }} />)
+    fireEvent.click(screen.getByRole('button', { name: '3D 异动回放' }))
+    expect(replay).toHaveBeenCalledWith('BK0475', '2026-09-09', 'volume')
+  })
+
+  it('实时板块用北京时间的快照日打开回放', async () => {
+    mocks.fetchAPI.mockResolvedValue({
+      ...LIVE_RESP, trade_date: '2026-09-09',
+      items: LIVE_RESP.items.map(item => ({ ...item, date: '2026-09-09' })),
+    })
+    const onReplay = vi.fn()
+    render(<BoardHeatmap onOpenBoard={vi.fn()} overview={{
+      type: 'industry', metric: 'volume', board: 'BK0475', onChange: vi.fn(), onReplay,
+    }} />)
+    fireEvent.click(await screen.findByRole('button', { name: '3D 异动回放' }))
+    expect(onReplay).toHaveBeenCalledWith('BK0475', '2026-09-10', 'volume')
   })
 
   it('渲染 treemap series 并标注数据截至日期', async () => {

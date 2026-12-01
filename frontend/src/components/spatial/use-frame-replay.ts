@@ -18,9 +18,12 @@ interface Replay<T> {
   playing: boolean
 }
 
-export function useFrameReplay<T>(latest: readonly T[]) {
+export function useFrameReplay<T>(latest: readonly T[], initialCursor?: number) {
   const visible = useVisibleSpatialTab()
-  const [history, setHistory] = useState<Replay<T>>()
+  const [history, setHistory] = useState<Replay<T> | undefined>(() =>
+    initialCursor != null && initialCursor >= 0 && initialCursor < latest.length
+      ? { frames: latest, cursor: initialCursor, playing: false }
+      : undefined)
   const [speed, setSpeed] = useState<1 | 2>(1)
   const frames = history?.frames ?? latest
   const cursor = history?.cursor ?? frames.length - 1

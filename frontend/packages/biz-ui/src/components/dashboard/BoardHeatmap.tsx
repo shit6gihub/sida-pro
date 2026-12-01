@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { usePausedInterval } from '@sida/base-ui'
+import { Button } from '@sida/base-ui/components/ui/button'
 import { AlertTriangle, RefreshCw, Search, Zap } from 'lucide-react'
 import { useECharts } from '@sida/biz-ui/hooks/useECharts'
 import { searchBoardMatches } from '@sida/biz-ui/lib/board-search'
 import { hslaVar, readStockColors } from '@sida/biz-ui/lib/stock-colors'
 import {
+  compositeOver,
+  contrastRatio,
   detectHeatAnomaly,
   formatHeatPct,
   hasDrawableArea,
   hasUsableVolume,
   heatCellColor,
   labelTierFor,
+  parseColorToRgb,
   pickLabelColor,
   toTreemapCells,
   type BoardHeatItem,
@@ -26,6 +30,7 @@ import { safeFixed } from '@/lib/format'
 import ErrorState from '@sida/biz-ui/components/ErrorState'
 import LoadingState from '@sida/biz-ui/components/LoadingState'
 import BoardAnomalyLog from '@sida/biz-ui/components/dashboard/BoardAnomalyLog'
+import { HeatmapBoardDetail, HeatmapLegend, heatBand, heatGroups, overviewFill, type HeatBand } from './BoardHeatmapOverview'
 
 /**
  * 板块热力图 (P1-1, 2026-09-10, 借鉴 OpenTerminal treemap 热力图):
@@ -40,6 +45,14 @@ import BoardAnomalyLog from '@sida/biz-ui/components/dashboard/BoardAnomalyLog'
 export interface BoardHeatmapProps {
   onOpenBoard: (blockCode: string, name: string) => void
   className?: string
+  overview?: {
+    type: BoardType
+    metric: HeatAreaMetric
+    board?: string
+    band?: HeatBand
+    onChange: (patch: { type?: BoardType; metric?: HeatAreaMetric; board?: string; band?: HeatBand }) => void
+    onReplay: (board: string, date: string | null, metric: HeatAreaMetric) => void
+  }
   renderSpatial?: (cells: TreemapCell[], metric: HeatAreaMetric, snapshot: BoardSpatialSnapshot) => ReactNode
 }
 
@@ -72,6 +85,7 @@ interface HeatmapResp {
 type BoardType = 'industry' | 'concept'
 
 const POLL_MS = 60_000
+const marketDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' })
 const CHART_HEIGHT = 560
 // 2026-09-18 UI 走查 B2: 图表**有数据**才配 560px; 没数据时用紧凑高度,
 // 否则整块空白(走查: heatmap 5/10「主视觉区沦为大片空白」)。
@@ -94,26 +108,19 @@ const LABEL_LIGHT = '#ffffff'
  * 把字色判反、文字隐形的根因)。采样点取色块**上缘 12% 内缩**的三点取中位 —— 文字居中,
  * 避开文字像素, 否则会把字色当底色。
  */
-function sampleTileColors(chart: EChartsType, rects: { w: number; h: number }[]): (Rgb | null)[] | null {
+function sampleTileColors(chart: EChartsType, rects: TileRect[]): (Rgb | null)[] | null {
   try {
     const canvas = (chart.getDom() as HTMLElement).querySelector('canvas')
     const ctx = canvas?.getContext('2d')
     if (!canvas || !ctx) return null
     const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data
     const W = canvas.width
-    const leaves = (chart as unknown as { getModel?: () => EcLayoutProbe | undefined })
-      .getModel?.()?.getSeriesByIndex?.(0)?.getData?.()?.tree?.root?.children
-    if (!leaves || leaves.length !== rects.length) return null
-    return leaves.map((node, i) => {
-      const L = node.getLayout?.()
-      const x = Number(L?.x)
-      const y = Number(L?.y)
-      const w = rects[i].w
-      const h = rects[i].h
+    const scale = W / Math.max(1, chart.getWidth())
+    return rects.map(({ x, y, w, h }) => {
       if (!Number.isFinite(x) || !Number.isFinite(y) || w < 4 || h < 4) return null
       const pts = [0.15, 0.5, 0.85].map((f) => {
-        const sx = Math.min(Math.max(Math.round(x + w * f), 0), W - 1)
-        const sy = Math.min(Math.max(Math.round(y + h * 0.12), 0), canvas.height - 1)
+        const sx = Math.min(Math.max(Math.round((x + w * f) * scale), 0), W - 1)
+        const sy = Math.min(Math.max(Math.round((y + h * 0.12) * scale), 0), canvas.height - 1)
         const o = (sy * W + sx) * 4
         return { r: d[o], g: d[o + 1], b: d[o + 2], a: 1 }
       })
@@ -130,10 +137,15 @@ function sampleTileColors(chart: EChartsType, rects: { w: number; h: number }[])
  * treemap 的布局**不在 List 上**(实测 `data.count()=129` 含根节点, 与 cells 不等), 而在
  * **树节点**上: `data.tree.root.children[i].getLayout()` → {x,y,width,height,isInView}。
  */
+type TileRect = { x: number; y: number; w: number; h: number }
+type LayoutNode = {
+  children?: LayoutNode[]
+  getLayout?: () => { x?: number; y?: number; width?: number; height?: number } | undefined
+}
 type EcLayoutProbe = {
   getSeriesByIndex?: (i: number) => {
     getData?: () => {
-      tree?: { root?: { children?: { getLayout?: () => { x?: number; y?: number; width?: number; height?: number } | undefined }[] } }
+      tree?: { root?: LayoutNode }
     }
   } | undefined
 }
@@ -148,21 +160,24 @@ type EcLayoutProbe = {
  * 同时把统计挂到图表容器上(`data-heatmap-labels` 等)—— canvas 里的文字 DOM 量不到,
  * 不变量 **shown + tiny === total** 就是"没有哪个块静默丢了标签"的机器判据(巡检据此断言)。
  */
-function applyLabelTiers(chart: EChartsType, cells: TreemapCell[]) {
+function applyLabelTiers(chart: EChartsType, cells: TreemapCell[], groups: ReturnType<typeof heatGroups> = []) {
   const host = (() => { try { return chart.getDom() ?? null } catch { return null } })()
-  let rects: { w: number; h: number }[] | null = null
+  let rects: TileRect[] | null = null
   try {
     // getModel 在 ECharts 公开类型里是 private, 但运行时存在 —— 用结构类型读布局,
     // 拿不到就放弃(不硬改, 保持第一遍全显示)。
     const model = (chart as unknown as { getModel?: () => EcLayoutProbe | undefined }).getModel?.()
-    const leaves = model?.getSeriesByIndex?.(0)?.getData?.()?.tree?.root?.children
-    // 叶子数必须与 cells 一一对应, 否则宁可不改(顺序错位会把标签配到别的板块上)
-    if (leaves && leaves.length === cells.length) {
-      rects = leaves.map((n) => {
-        const L = n.getLayout?.()
-        return { w: Number(L?.width), h: Number(L?.height) }
-      })
+    const nodes = model?.getSeriesByIndex?.(0)?.getData?.()?.tree?.root?.children
+    const rect = (node: LayoutNode, parent?: LayoutNode) => {
+      const layout = node.getLayout?.()
+      const offset = parent?.getLayout?.()
+      return { x: Number(layout?.x) + (offset?.x ?? 0), y: Number(layout?.y) + (offset?.y ?? 0),
+        w: Number(layout?.width), h: Number(layout?.height) }
     }
+    const candidate = groups.length
+      ? nodes?.flatMap(parent => parent.children?.map(child => rect(child, parent)) ?? [])
+      : nodes?.map(node => rect(node))
+    if (candidate?.length === cells.length) rects = candidate
   } catch {
     rects = null
   }
@@ -171,7 +186,11 @@ function applyLabelTiers(chart: EChartsType, cells: TreemapCell[]) {
     host?.setAttribute('data-heatmap-labels', `unknown/${cells.length}`)
     return
   }
-  const tiers = rects.map((r) => labelTierFor(r.w, r.h))
+  const tiers = rects.map((r, index) => {
+    const tier = labelTierFor(r.w, r.h)
+    if (!groups.length || tier !== 2) return tier
+    return r.w >= Math.max(55, cells[index].name.length * 12 + 16) ? 2 : 1
+  })
   const tiny = tiers.filter((t) => t === 0).length
   const shown = tiers.length - tiny
   // ── 字色用**画布实测像素**定(不猜) ──────────────────────────────────────────
@@ -183,7 +202,7 @@ function applyLabelTiers(chart: EChartsType, cells: TreemapCell[]) {
   rects.forEach((_, i) => {
     const bg = sampled?.[i]
     if (tiers[i] === 0 || !bg) return
-    const picked = pickLabelColor(bg, LABEL_DARK, LABEL_LIGHT)
+    const picked = groups.length ? bestLabelColor(bg) : pickLabelColor(bg, LABEL_DARK, LABEL_LIGHT)
     colors[i] = picked.color
     minContrast = Math.min(minContrast, picked.contrast)
   })
@@ -195,17 +214,20 @@ function applyLabelTiers(chart: EChartsType, cells: TreemapCell[]) {
   host?.setAttribute('data-heatmap-min-tile', `${fin(minW)}x${fin(minH)}`)
   // 最小对比度: 巡检据此断言"文字真的看得见"(WCAG 对比度 1~21; 小字号建议 ≥4.5, 这里按 ≥3 兜底)
   host?.setAttribute('data-heatmap-contrast', Number.isFinite(minContrast) ? safeFixed(minContrast, 2) : 'unknown')
-  chart.setOption({
-    series: [
-      {
-        data: cells.map((c, i) => ({
-          ...c,
-          labelTier: tiers[i],
-          label: { ...c.label, show: tiers[i] > 0, ...(colors[i] ? { color: colors[i] as string } : {}) },
-        })),
-      },
-    ],
-  } as never)
+  const tiles = cells.map((c, i) => ({
+    ...c,
+    labelTier: tiers[i],
+    label: { ...c.label, show: tiers[i] > 0, ...(colors[i] ? { color: colors[i] as string } : {}) },
+  }))
+  chart.setOption({ series: [{ data: groups.length ? heatGroups(tiles).map(group => ({
+    name: `${group.name} · ${group.cells.length}`, children: group.cells,
+  })) : tiles }] } as never)
+}
+
+function bestLabelColor(background: Rgb) {
+  const dark = contrastRatio(background, parseColorToRgb(LABEL_DARK)!)
+  const light = contrastRatio(background, parseColorToRgb(LABEL_LIGHT)!)
+  return dark > light ? { color: LABEL_DARK, contrast: dark } : { color: LABEL_LIGHT, contrast: light }
 }
 
 export function buildPalette(): HeatPalette {
@@ -290,10 +312,39 @@ function fmtClock(iso: string | null | undefined): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: BoardHeatmapProps) {
+export default function BoardHeatmap({ onOpenBoard, className, overview, renderSpatial }: BoardHeatmapProps) {
   const { ref, chartRef } = useECharts()
-  const [btype, setBtype] = useState<BoardType>('industry')
-  const [areaMetric, setAreaMetric] = useState<HeatAreaMetric>('volume')
+  const [localType, setLocalType] = useState<BoardType>('industry')
+  const [localMetric, setLocalMetric] = useState<HeatAreaMetric>('volume')
+  const btype = overview?.type ?? localType
+  const areaMetric = overview?.metric ?? localMetric
+  const setBtype = (type: BoardType) => overview ? overview.onChange({ type, board: undefined, band: undefined }) : setLocalType(type)
+  const setAreaMetric = (metric: HeatAreaMetric) => overview ? overview.onChange({ metric }) : setLocalMetric(metric)
+  const detailRef = useRef<HTMLDivElement>(null)
+  const [appearance, setAppearance] = useState(0)
+  const grouped = Boolean(overview) && !renderSpatial
+  const activeBand = grouped ? overview?.band : undefined
+  const selectedCode = grouped ? overview?.board : undefined
+  useEffect(() => {
+    if (!grouped) return
+    const observer = new MutationObserver(() => setAppearance(value => value + 1))
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] })
+    return () => observer.disconnect()
+  }, [grouped])
+  const onPickBoard = (code: string, name: string, scroll = true) => {
+    if (!grouped || !overview) {
+      onOpenBoard(code, name)
+      return
+    }
+    const item = items.find(value => value.block_code === code)
+    if (!item) return onOpenBoard(code, name)
+    overview.onChange({ board: code, ...(activeBand && heatBand(item.change_pct) !== activeBand ? { band: undefined } : {}) })
+    if (scroll && window.matchMedia?.('(max-width: 1279px)').matches) {
+      detailRef.current?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }
+  const onPickRef = useRef(onPickBoard)
+  useEffect(() => { onPickRef.current = onPickBoard })
   const [query, setQuery] = useState('')
   const [data, setData] = useState<HeatmapResp | null>(null)
   const [loading, setLoading] = useState(true)
@@ -310,10 +361,6 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
    */
   const [dataSeq, setDataSeq] = useState(0)
 
-  const onOpenRef = useRef(onOpenBoard)
-  useEffect(() => {
-    onOpenRef.current = onOpenBoard
-  }, [onOpenBoard])
 
   const aliveRef = useRef(true)
   const seqRef = useRef(0)
@@ -371,7 +418,13 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
    */
   const volumeUnavailable =
     fresh && areaMetric === 'volume' && items.length > 0 && !hasUsableVolume(items)
-  const drawable = hasDrawableArea(cells)
+  const empty = volumeUnavailable ? NO_CELLS : cells ?? NO_CELLS
+  const viewCells = useMemo(() => activeBand ? empty.filter(cell => heatBand(cell.changePct) === activeBand) : empty,
+    [activeBand, empty])
+  const selected = viewCells.find(cell => cell.blockCode === selectedCode)
+  const selectedLive = liveMode && Boolean(items.find(item => item.block_code === selected?.blockCode)?.live)
+  const replayDate = selectedLive && liveClock && data?.as_of ? marketDate.format(new Date(data.as_of)) : selected?.date ?? data?.trade_date ?? null
+  const drawable = hasDrawableArea(viewCells)
   /** 实时异动清单: 按 |涨速| 降序, 仅高亮不推送 */
   const liveAnomalies = useMemo(() => {
     if (!liveMode) return []
@@ -408,15 +461,31 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
     // 页面上就是一个没有说明的空白框。量能全缺(volumeUnavailable)同样不画 ——
     // 那张"全等权保底面积"的图挂在「面积:量能」标签下会被读成量能。
     // 3D 模式(renderSpatial)下 canvas 已卸载, 切回平面时会重挂 —— 依赖它保证重绘。
-    if (!chart || renderSpatial || volumeUnavailable || !hasDrawableArea(cells)) return
+    if (!chart || renderSpatial || !hasDrawableArea(viewCells)) return
+    const rootStyle = getComputedStyle(document.documentElement)
+    const canvas = hslaVar('--chart-canvas', '240 20% 3.5%')
+    const groupSurface = `hsl(${rootStyle.getPropertyValue('--s2').trim()})`
+    const ink = `hsl(${rootStyle.getPropertyValue('--foreground').trim()})`
+    const highlight = `hsl(${rootStyle.getPropertyValue('--primary').trim()})`
+    const background = parseColorToRgb(canvas)
+    const palette = buildPalette()
+    const display = grouped ? viewCells.map(cell => {
+      const fill = overviewFill(cell.changePct, palette)
+      const rgb = parseColorToRgb(fill)
+      const label = rgb && background ? bestLabelColor(compositeOver(rgb, background)).color : cell.label.color
+      return { ...cell, label: { ...cell.label, color: label }, itemStyle: { ...cell.itemStyle, color: fill,
+        ...(cell.blockCode === selectedCode ? { borderColor: highlight, borderWidth: 3 } : {}) } }
+    }) : viewCells
+    const groups = grouped ? heatGroups(display) : []
     chart.setOption(
       {
         // 画布底色显式给(不依赖主题是否注册成功): 图表区比外壳更空一档
-        backgroundColor: `hsl(${getComputedStyle(document.documentElement).getPropertyValue('--chart-canvas').trim() || '240 20% 3.5%'})`,
+        backgroundColor: canvas,
+        ...(grouped ? { animation: false, stateAnimation: { duration: 0 } } : {}),
         tooltip: {
           confine: true,
           borderRadius: 8,
-          formatter: (p: { data?: TreemapCell }) => (p?.data ? tooltipHtml(p.data) : ''),
+          formatter: (p: { data?: TreemapCell }) => (p?.data?.blockCode ? tooltipHtml(p.data) : ''),
         },
         series: [
           {
@@ -424,7 +493,13 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
             roam: false,
             nodeClick: false,
             breadcrumb: { show: false },
-            leafDepth: 1,
+            leafDepth: grouped ? 2 : 1,
+            ...(grouped ? { sort: false, emphasis: { disabled: true }, levels: [
+              { itemStyle: { gapWidth: 6, borderWidth: 0, borderColor: canvas } },
+              { upperLabel: { show: true, height: 25, fontSize: 12, fontWeight: 600, color: ink, backgroundColor: groupSurface, padding: [0, 5] },
+                itemStyle: { gapWidth: 2, borderWidth: 1, borderColor: canvas } },
+              { upperLabel: { show: false }, itemStyle: { borderWidth: 0, gapWidth: 1 } },
+            ] } : {}),
             top: 0,
             left: 0,
             right: 0,
@@ -432,24 +507,25 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
             itemStyle: { borderWidth: 0, gapWidth: 2 },
             label: {
               show: true,
-              fontSize: 11,
+              fontSize: grouped ? 12 : 11,
               overflow: 'truncate',
               // 按**档位**渲染(2026-09-20): 2 行=名称+涨跌幅; 1 行=只名称(色块矮, 两行放不下);
               // 0 行=空(色块太小, 只留 tooltip)。档位由二遍布局按真实 rect 定。
               formatter: (p: { name?: string; data?: TreemapCell }) => {
                 const tier = p?.data?.labelTier ?? 2
                 if (tier === 0) return ''
-                if (tier === 1) return `${p?.name ?? ''}`
+                const name = `${p?.data?.blockCode === selectedCode && selectedCode ? '● ' : ''}${p?.name ?? ''}`
+                if (tier === 1 || grouped && p.data?.blockCode === undefined) return name
                 const d = p?.data
                 const pctStr = formatHeatPct(d?.changePct)
-                if (d?.leaderName && (d.limitUpCnt || 0) > 0) {
+                if (!grouped && d?.leaderName && (d.limitUpCnt || 0) > 0) {
                   const bStr = d.leaderBoards && d.leaderBoards > 1 ? `${d.leaderBoards}B` : '首板'
                   return `${p?.name ?? ''} (${d.limitUpCnt}停)\n${pctStr} [${d.leaderName} ${bStr}]`
                 }
-                return `${p?.name ?? ''}\n${pctStr}`
+                return `${name}\n${pctStr}`
               },
             },
-            data: cells,
+            data: groups.length ? groups.map(group => ({ name: `${group.name} · ${group.cells.length}`, children: group.cells })) : display,
           },
         ],
       },
@@ -458,14 +534,14 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
     // ── 二遍布局(2026-09-20): 用**真实色块像素尺寸**给每个块定标签档位 ──────────────
     // 为什么必须二遍: 布局前不知道每块多大, 而"面积占比"不是尺寸 —— 等权模式下每块占比恒相等
     // (1/128 = 0.0078 < 老阈值 0.008) ⇒ 老规则让**整张图一个标签都没有**(用户报的现象)。
-    applyLabelTiers(chart, cells as TreemapCell[])
+    applyLabelTiers(chart, groups.length ? groups.flatMap(group => group.cells) : display, groups)
 
     chart.off('click')
     chart.on('click', (params) => {
       const d = params?.data as unknown as TreemapCell | undefined
-      if (d?.blockCode) onOpenRef.current(d.blockCode, d.name)
+      if (d?.blockCode) onPickRef.current(d.blockCode, d.name)
     })
-  }, [cells, chartRef, volumeUnavailable, renderSpatial])
+  }, [viewCells, chartRef, grouped, selectedCode, renderSpatial, appearance])
 
   const stale = Boolean(error) && fresh
   /**
@@ -491,8 +567,9 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
           <button
             key={t}
             type="button"
+            aria-pressed={btype === t}
             onClick={() => setBtype(t)}
-            className={`rounded px-2.5 py-1 text-[12px] transition-colors ${
+            className={`rounded px-2.5 py-1 text-[12px] transition-colors ${overview ? 'min-h-11' : ''} ${
               btype === t
                 ? 'bg-primary text-primary-foreground'
                 : 'bg-s2 text-muted-foreground hover:bg-accent'
@@ -510,14 +587,14 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
             aria-label="色块面积口径"
             value={areaMetric}
             onChange={(e) => setAreaMetric(e.target.value as HeatAreaMetric)}
-            className="h-7 rounded border border-border bg-background px-1.5 text-[12px] text-foreground"
+            className={`${overview ? 'min-h-11' : 'h-7'} rounded border border-border bg-background px-1.5 text-[12px] text-foreground`}
           >
             <option value="volume">按量能</option>
             <option value="equal">等权</option>
           </select>
         </label>
         {/* L3-A: 色阶图例 —— 此前整页没有任何图例, 读者不知道「红多深=涨多少」「灰=平盘」 */}
-        {!renderSpatial && <span className="hidden items-center gap-1 text-[12px] text-muted-foreground md:flex" aria-label="色阶图例">
+        {!renderSpatial && !grouped && <span className="hidden items-center gap-1 text-[12px] text-muted-foreground md:flex" aria-label="色阶图例">
           {[-3, -1.5, 1.5, 3].map((v) => (
             <span
               key={v}
@@ -551,7 +628,7 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
             aria-label="刷新"
             onClick={() => setReloadKey((k) => k + 1)}
             disabled={loading}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-secondary text-foreground transition-colors hover:bg-secondary/80 disabled:opacity-50"
+            className={`inline-flex ${overview ? 'size-11' : 'size-7'} items-center justify-center rounded-md border border-border bg-secondary text-foreground transition-colors hover:bg-secondary/80 disabled:opacity-50`}
           >
             {loading ? (
               <span className="h-3 w-3 animate-spin rounded-full border-2 border-current/30 border-t-current" />
@@ -573,7 +650,7 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
 
       {/* 板块查找(2026-11-09): 457 个概念色块里定位单个板块的最小交互。 */}
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <label className="flex h-8 min-w-[176px] flex-1 items-center gap-1.5 rounded-md border border-border bg-background px-2 sm:max-w-[320px]">
+        <label className={`flex ${overview ? 'min-h-11' : 'h-8'} min-w-[176px] flex-1 items-center gap-1.5 rounded-md border border-border bg-background px-2 sm:max-w-[320px]`}>
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <input
             aria-label="搜索板块"
@@ -629,7 +706,7 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
                   type="button"
                   data-testid={`heatmap-search-hit-${hit.blockCode}`}
                   title={`${hit.name} ${formatHeatPct(hit.changePct)}`}
-                  onClick={() => onOpenRef.current(hit.blockCode, hit.name)}
+                  onClick={() => onPickBoard(hit.blockCode, hit.name)}
                   className="inline-flex items-center gap-1.5 rounded border border-border bg-background px-1.5 py-0.5 text-foreground transition-colors hover:bg-accent"
                 >
                   <span className="font-medium">{hit.name}</span>
@@ -660,7 +737,7 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
               key={item.block_code}
               type="button"
               title={`${item.name} ${anomaly.label}`}
-              onClick={() => onOpenRef.current(item.block_code, item.name)}
+              onClick={() => onPickBoard(item.block_code, item.name)}
               className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-500"
             >
               <span className="font-medium">{item.name}</span>
@@ -703,7 +780,42 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
           </button>
         </div>
       ) : drawable ? (
-        <div ref={ref} data-testid="heatmap-canvas" style={{ height: CHART_HEIGHT }} className="w-full" />
+        grouped && overview ? (
+          <div className="space-y-2">
+            <HeatmapLegend cells={empty} band={activeBand} palette={buildPalette()}
+              onSelect={band => overview.onChange({ band, board: undefined })} />
+            <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_16rem]">
+              <div ref={ref} data-testid="heatmap-canvas" className="h-[clamp(350px,59dvh,550px)] min-w-0 w-full overflow-hidden rounded-lg xl:h-[clamp(510px,68dvh,880px)]" />
+              <div ref={detailRef} className="min-w-0">
+                <HeatmapBoardDetail cells={viewCells} selected={selected}
+                  onClose={() => overview.onChange({ board: undefined })}
+                  onSelect={id => overview.onChange({ board: id })}
+                  render={cell => <div className="space-y-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h3 className="text-[16px] font-semibold">{cell.name}</h3>
+                      <strong className={`text-[20px] tabular-nums ${cell.changePct == null || cell.changePct === 0 ? '' : cell.changePct > 0 ? 'text-stock-up' : 'text-stock-down'}`}>{formatHeatPct(cell.changePct)}</strong>
+                    </div>
+                    <dl className="grid grid-cols-2 gap-2 text-[14px]">
+                      <div><dt className="text-[12px] text-muted-foreground">成交额</dt><dd>{fmtMoney(cell.volume)}</dd></div>
+                      <div><dt className="text-[12px] text-muted-foreground">主力净额</dt><dd>{fmtMoney(cell.fundNet)}</dd></div>
+                      {cell.anomaly && <div className="col-span-2"><dt className="text-[12px] text-muted-foreground">当前异动</dt><dd>{cell.anomaly.label}</dd></div>}
+                    </dl>
+                    <p className="text-[12px] text-muted-foreground">{sourceLabel} {replayDate ?? '日期未确认'}{selectedLive && liveClock ? ` · 实时 ${liveClock}` : ''}{stale ? ' · 上次成功快照' : ''}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" size="sm" className="min-h-11" onClick={() => overview.onReplay(cell.blockCode, replayDate, areaMetric)}>3D 异动回放</Button>
+                      <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => onOpenBoard(cell.blockCode, cell.name)}>查看成分股</Button>
+                    </div>
+                  </div>} />
+              </div>
+            </div>
+          </div>
+        ) : <div ref={ref} data-testid="heatmap-canvas" style={{ height: CHART_HEIGHT }} className="w-full" />
+      ) : grouped && overview && activeBand && empty.length > 0 ? (
+        <div className="space-y-2">
+          <HeatmapLegend cells={empty} band={activeBand} palette={buildPalette()}
+            onSelect={band => overview.onChange({ band, board: undefined })} />
+          <p role="status" className="rounded-lg bg-s2 p-5 text-[14px] text-muted-foreground">该涨跌幅区间暂无板块。</p>
+        </div>
       ) : awaiting ? (
         <LoadingState rows={3} />
       ) : error !== null && !fresh ? (
@@ -729,7 +841,7 @@ export default function BoardHeatmap({ onOpenBoard, className, renderSpatial }: 
       {/* 带时间的历史异动记录(2026-11-11): 顶部芯片只有「当前快照」, 收盘/切走就没了。
           boardType 跟着分类走; refreshKey=dataSeq ⇒ 图表每拿到一次新数据(60s 轮询/手动刷新成功)
           记录跟着重取一次, 图表失败时不再多打一次后端。点击行与色块/芯片同样下钻成分股。 */}
-      <BoardAnomalyLog boardType={btype} refreshKey={dataSeq} onOpenBoard={onOpenBoard} />
+      <BoardAnomalyLog boardType={btype} refreshKey={dataSeq} onOpenBoard={onPickBoard} />
     </div>
   )
 }
