@@ -499,7 +499,8 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
             nodeClick: false,
             breadcrumb: { show: false },
             leafDepth: grouped ? 2 : 1,
-            ...(grouped ? { sort: false, emphasis: { disabled: true }, levels: [
+            // TreemapView 直接读 series.animation，禁用根级动效不足以阻止分组补间。
+            ...(grouped ? { animation: false, sort: false, emphasis: { disabled: true }, levels: [
               { itemStyle: { gapWidth: 6, borderWidth: 0, borderColor: canvas } },
               { upperLabel: { show: true, height: 25, fontSize: 12, fontWeight: 600, color: ink, backgroundColor: groupSurface, padding: [0, 5] },
                 itemStyle: { gapWidth: 2, borderWidth: 1, borderColor: canvas } },

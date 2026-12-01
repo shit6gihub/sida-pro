@@ -82,6 +82,7 @@ describe('BoardHeatmap 板块热力图', () => {
     }
     const { rerender } = render(<BoardHeatmap onOpenBoard={open} overview={overview} />)
     await screen.findByRole('group', { name: '涨跌幅筛选' })
+    expect(mocks.setOption.mock.calls.find(([, full]) => full)?.[0].series[0].animation).toBe(false)
     expect(lastTreemapData().map(group => group.name)).toEqual(['上涨 · 1', '下跌 · 1', '缺行情 · 1'])
     fireEvent.click(screen.getByRole('button', { name: '小幅涨 1' }))
     expect(change).toHaveBeenCalledWith({ band: 'up', board: undefined })
