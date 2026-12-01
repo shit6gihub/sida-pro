@@ -432,7 +432,8 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
   const empty = volumeUnavailable ? NO_CELLS : cells ?? NO_CELLS
   const viewCells = useMemo(() => activeBand ? empty.filter(cell => heatBand(cell.changePct) === activeBand) : empty,
     [activeBand, empty])
-  const selected = viewCells.find(cell => cell.blockCode === selectedCode)
+  const selected = empty.find(cell => cell.blockCode === selectedCode)
+  const selectedOutsideBand = selected !== undefined && activeBand !== undefined && heatBand(selected.changePct) !== activeBand
   const selectedLive = liveMode && Boolean(items.find(item => item.block_code === selected?.blockCode)?.live)
   const replayDate = selectedLive && liveClock && data?.as_of ? marketDate.format(new Date(data.as_of)) : selected?.date ?? data?.trade_date ?? null
   const drawable = hasDrawableArea(viewCells)
@@ -793,10 +794,13 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
             <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_16rem]">
               <div ref={ref} data-testid="heatmap-canvas" className="h-[clamp(350px,59dvh,550px)] min-w-0 w-full overflow-hidden rounded-lg xl:h-[clamp(510px,68dvh,880px)]" />
               <div ref={detailRef} className="min-w-0">
-                <HeatmapBoardDetail cells={viewCells} selected={selected}
+                <HeatmapBoardDetail cells={selectedOutsideBand ? [...viewCells, selected] : viewCells} selected={selected}
                   onClose={() => overview.onChange({ board: undefined })}
                   onSelect={id => overview.onChange({ board: id })}
                   render={cell => <div className="space-y-3">
+                    {selectedOutsideBand && <p role="status" className="text-[12px] text-muted-foreground">
+                      所选板块不在当前涨跌幅区间，以下仍显示该板块详情。
+                    </p>}
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <h3 className="text-[16px] font-semibold">{cell.name}</h3>
                       <strong className={`text-[20px] tabular-nums ${cell.changePct == null || cell.changePct === 0 ? '' : cell.changePct > 0 ? 'text-stock-up' : 'text-stock-down'}`}>{formatHeatPct(cell.changePct)}</strong>
@@ -821,6 +825,8 @@ export default function BoardHeatmap({ onOpenBoard, className, overview, renderS
           <HeatmapLegend cells={empty} band={activeBand} palette={palette}
             onSelect={band => overview.onChange({ band, board: undefined })} />
           <p role="status" className="rounded-lg bg-s2 p-5 text-[14px] text-muted-foreground">该涨跌幅区间暂无板块。</p>
+          {selectedOutsideBand && <Button type="button" size="sm" variant="outline" className="min-h-11"
+            onClick={() => overview.onChange({ band: undefined })}>清除筛选并查看所选板块</Button>}
         </div>
       ) : awaiting ? (
         <LoadingState rows={3} />
