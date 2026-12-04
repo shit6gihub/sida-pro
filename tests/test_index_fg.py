@@ -220,3 +220,19 @@ def test_api_series_rejects_unknown_symbol(monkeypatch):
     with pytest.raises(HTTPException) as ei:
         api.fg_series(symbol="HSI", days=30)
     assert ei.value.status_code == 400
+
+
+def test_rolling_percentile_matches_bruteforce():
+    """滑动有序窗口的分位必须与暴力遍历完全一致（含 None 与并列值）。"""
+    import random
+
+    rnd = random.Random(11)
+    raw = [None if rnd.random() < 0.12 else round(rnd.uniform(-1, 1), 3) for _ in range(120)]
+    got = index_fg._rolling_percentiles(raw, window=30, min_samples=10)
+    for i, value in enumerate(raw):
+        chunk = [v for v in raw[max(0, i - 30 + 1) : i + 1] if v is not None]
+        if value is None or len(chunk) < 10:
+            assert got[i] is None
+            continue
+        expect = 100.0 * sum(1 for v in chunk if v <= value) / len(chunk)
+        assert math.isclose(got[i], expect, abs_tol=1e-9), (i, got[i], expect)

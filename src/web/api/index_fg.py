@@ -78,8 +78,17 @@ def _fetch_payload(symbol: str) -> dict[str, Any]:
     bars = _load_bars(symbol)
     points = [p.as_dict() for p in index_fg.compute_series(bars)]
     close, chg = _close_and_chg(bars)
+    # 收盘序列与 points 一一对应（同一批 bar），供前端画「收盘 + 恐贪」双轴，
+    # 避免前端自己再取一次 K 线（口径/时间轴会错位）。
+    closes = []
+    for bar in bars:
+        try:
+            closes.append(float(bar.get("close")))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            closes.append(None)
     return {
         "points": points,
+        "closes": closes,
         "close": close,
         "chg_pct": chg,
         "bars": len(bars),
@@ -167,16 +176,26 @@ def fg_series(
     code = str(symbol or "").strip()
     if code not in _BY_SYMBOL:
         raise HTTPException(400, f"不支持的指数代码: {symbol}（可选：{', '.join(_BY_SYMBOL)}）")
-    points = (_payload(code).get("points") or [])[-days:]
+    pay = _payload(code)
+    points = (pay.get("points") or [])[-days:]
+    closes = (pay.get("closes") or [])[-days:]
+    items = []
+    for i, p in enumerate(points):
+        items.append(
+            {
+                "trade_date": p.get("trade_date"),
+                "value": p.get("value"),
+                "regime": p.get("regime"),
+                # 收盘加在序列里：前端双轴图用同一时间轴，不再单独取 K 线
+                "close": closes[i] if i < len(closes) else None,
+            }
+        )
     return {
         "symbol": code,
         "name": _BY_SYMBOL[code]["name"],
         "caliber": index_fg.CALIBER,
         "count": len(points),
-        "items": [
-            {"trade_date": p.get("trade_date"), "value": p.get("value"), "regime": p.get("regime")}
-            for p in points
-        ],
+        "items": items,
     }
 
 
