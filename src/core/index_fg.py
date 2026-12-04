@@ -37,6 +37,12 @@ WINDOW = 250
 #: 分位最少样本数：不足（新指数、刚回填）时返回 None 而不是拿 30 个点冒充一年分位。
 MIN_SAMPLES = 120
 
+#: 窗口覆盖率下限：最近 250 根日K必须覆盖 ≥95% 的应到交易日。
+#: 为什么需要：库里的日K可能是**稀疏**的（调度中断后增量只补最近几天，
+#: 中间空洞一直留着，实测生产窗口 250 日只有 222 根）。稀疏序列算出的分位/均线
+#: 全是失真值，宁可显式「无数据」也不给一个看起来正常的错数字。
+MIN_COVERAGE = 0.95
+
 #: 分维权重，和为 1.0（单测钉子）。
 WEIGHTS: tuple[tuple[str, float], ...] = (
     ("momentum", 0.30),
@@ -295,6 +301,41 @@ def latest(bars: Sequence[Mapping[str, Any]], **kwargs: Any) -> FgPoint | None:
     return series[-1] if series else None
 
 
+def window_coverage(bars: Sequence[Mapping[str, Any]], *, window: int = WINDOW) -> dict[str, Any]:
+    """最近 `window` 根日K对「应到交易日」的覆盖率（用 A 股交易日历）。
+
+    `checked=False` 表示日历不可用/样本太少，无法判定 —— 调用方不要把「判不了」
+    当成「覆盖良好」。`ratio` 为 None 时同样不可用于放行。
+    """
+    out: dict[str, Any] = {"checked": False, "covered": 0, "expected": 0, "ratio": None, "missing_sample": []}
+    slice_ = [b for b in bars[-window:] if b.get("close") is not None]
+    dates = sorted({str(b.get("trade_date") or "")[:10] for b in slice_ if b.get("trade_date")})
+    if len(dates) < 2:
+        return out
+    try:
+        from src.core.trading_calendar import trading_days_between
+
+        first, last = dates[0], dates[-1]
+        # trading_days_between 是开区间 (first, last] → 首根自己补 1
+        expected = int(trading_days_between(first, last, inclusive=True)) + 1
+    except Exception:  # noqa: BLE001 - 日历不可用 → checked=False, 不阻断
+        return out
+    if expected <= 0:
+        return out
+    covered = len(dates)
+    out.update(
+        {
+            "checked": True,
+            "covered": covered,
+            "expected": expected,
+            "ratio": round(covered / expected, 4),
+            "first": dates[0],
+            "last": dates[-1],
+        }
+    )
+    return out
+
+
 def divergence(values: Iterable[float | None]) -> dict[str, Any] | None:
     """多指数读数分化：最强/最弱/极差。有效样本 < 2 → None（不拿单点算分化）。"""
     valid = [v for v in values if v is not None]
@@ -306,6 +347,8 @@ def divergence(values: Iterable[float | None]) -> dict[str, Any] | None:
 
 __all__ = [
     "CALIBER",
+    "MIN_COVERAGE",
+    "window_coverage",
     "DIM_DEFINITIONS",
     "DIM_LABELS",
     "FG_UNIVERSE",

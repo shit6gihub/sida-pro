@@ -57,6 +57,18 @@ def result_failure(out: Any) -> str | None:
     return None
 
 
+def _age_seconds(ts: Any) -> int | None:
+    """`updated_at` 距现在的秒数; 解析失败返回 None(调用方按「未知」处理, 不当作新鲜)。"""
+    if not ts:
+        return None
+    try:
+        raw = str(ts).replace("Z", "").split("+")[0]
+        dt = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    return int((_now() - dt).total_seconds())
+
+
 def _row_to_dict(r: Any) -> dict:
     return {
         "id": r[0], "kind": r[1], "label": r[2], "status": r[3], "progress": r[4],
@@ -92,7 +104,19 @@ class JobStore:
             if single_flight:
                 found = self.active(kind=kind)
                 if found:
-                    return found[0]["id"], False
+                    row = found[0]
+                    age = _age_seconds(row.get("updated_at"))
+                    if age is not None and age > STALL_SECONDS:
+                        # reap 因时钟漂移/updated_at 异常漏收时的兜底:
+                        # 绝不再把「早就该死」的活跃行当成「正在跑」而静默复用。
+                        self.fail(row["id"], "复用前发现活跃行已超时未推进, 判定为卡死")
+                    else:
+                        if age is not None and age > 60:
+                            logger.warning(
+                                "[jobs] 复用活跃任务 %s(%s) 已等待 %ds, 若任务实际未在跑请查调度",
+                                row["id"], kind, age,
+                            )
+                        return row["id"], False
             now = _now()
             row = {"id": secrets.token_hex(5), "kind": kind, "label": label or kind,
                    "status": "pending", "progress": 0, "stage": "queued", "message": "",
@@ -163,7 +187,14 @@ class JobStore:
         return True
 
     def reap_stale(self, stall_seconds: int = STALL_SECONDS) -> int:
-        """running 但长时间无进度更新 → 判失败(重启遗留的孤儿行也走这条自愈)。"""
+        """pending/running 超过 stall 窗口无推进 → 判失败(重启遗留的孤儿行也走这条自愈)。
+
+        2026-12-04 生产事故（指数日K停更 39 天）: 10-26 一次 `index_daily` 进程死在
+        建行之后, 行停在 `pending`。旧实现**只收 `running`**, 于是此后每天 `create()`
+        都通过 `active()` 把这条 pending 当「正在跑」复用 → 任务永久静默跳过、
+        `/api/health` 全绿、日K一周一周地缺。`pending` 正常几秒内就被领走,
+        超过 stall 窗口必是孤儿, 必须一并收尸。
+        """
         from sqlalchemy import text
 
         from src.db.session import engine
@@ -171,11 +202,20 @@ class JobStore:
         cutoff = _now() - timedelta(seconds=stall_seconds)
         with engine.begin() as conn:
             rows = conn.execute(
-                text("SELECT id FROM app_jobs WHERE status = 'running' AND updated_at < :c"),
+                text(
+                    "SELECT id, status FROM app_jobs "
+                    "WHERE status IN ('pending','running') AND updated_at < :c"
+                ),
                 {"c": cutoff},
             ).fetchall()
-        for (jid,) in rows:
-            self.fail(jid, f"超过 {stall_seconds // 60} 分钟无进度更新, 判定为卡死")
+        for jid, status in rows:
+            # 措辞保留「无进度更新 / 卡死」（面板与既有用例按这两个词判断），
+            # pending 额外点明「未开工」—— 它和 running 卡住是两种现场。
+            detail = "未开工" if status == "pending" else "无进度更新"
+            self.fail(
+                jid,
+                f"{status} 超过 {stall_seconds // 60} 分钟无进度更新({detail}), 判定为卡死",
+            )
         return len(rows)
 
     # ── 读 ──

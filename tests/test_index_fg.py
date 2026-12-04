@@ -244,3 +244,72 @@ def test_rolling_percentile_matches_bruteforce():
             continue
         expect = 100.0 * sum(1 for v in chunk if v <= value) / len(chunk)
         assert math.isclose(got[i], expect, abs_tol=1e-9), (i, got[i], expect)
+
+
+def _td_bars(n: int = 400, start: int = 400) -> list[dict]:
+    """按**真实交易日历**生成 n 根连续日K（覆盖率判定要用日历，不能编日期）。"""
+    from datetime import timedelta
+
+    from src.core.trade_phase import cn_now
+    from src.core.trading_calendar import is_trading_day
+
+    days, d = [], cn_now().date()
+    while len(days) < start:
+        if is_trading_day(d):
+            days.append(d)
+        d -= timedelta(days=1)
+    days = list(reversed(days[-n:]))
+    out = []
+    px = 3000.0
+    for i, d in enumerate(days):
+        px *= 1.0008
+        out.append(
+            {"trade_date": d.isoformat(), "open": px, "high": px, "low": px, "close": px, "volume": 1e9}
+        )
+    return out
+
+
+def test_window_coverage_full_series_is_one():
+    cov = index_fg.window_coverage(_td_bars(400))
+    assert cov["checked"] is True
+    assert cov["ratio"] is not None and cov["ratio"] >= 0.99
+
+
+def test_window_coverage_detects_holes():
+    """抽掉窗口内 20% 的交易日 → 覆盖率必须掉到 0.95 以下（生产事故的同款形状）。"""
+    bars = _td_bars(400)
+    sparse = [b for i, b in enumerate(bars) if i % 5 != 0]
+    cov = index_fg.window_coverage(sparse)
+    assert cov["covered"] < cov["expected"]
+    assert cov["ratio"] is not None and cov["ratio"] < index_fg.MIN_COVERAGE
+
+
+def test_api_gates_value_when_window_is_sparse(monkeypatch):
+    """稀疏窗口下宁可不出数：value/regime 置 None，reason 说明覆盖率不足。"""
+    from src.web.api import index_fg as api
+
+    bars = _td_bars(400)
+    sparse = [b for i, b in enumerate(bars) if i % 5 != 0]
+    monkeypatch.setattr(api, "_load_bars", lambda symbol: sparse)
+    monkeypatch.setattr(api, "_payload", lambda symbol: api._fetch_payload(symbol))
+    out = api.fg_components(symbol="000001")
+    assert out["available"] is False
+    assert "覆盖率" in (out["reason"] or "")
+    latest = api.fg_latest()
+    for it in latest["items"]:
+        assert it["value"] is None
+        assert "覆盖率" in (it["reason"] or "")
+        assert it["coverage"]["ratio"] < index_fg.MIN_COVERAGE
+
+
+def test_api_keeps_value_when_window_is_complete(monkeypatch):
+    from src.web.api import index_fg as api
+
+    bars = _td_bars(400)
+    monkeypatch.setattr(api, "_load_bars", lambda symbol: bars)
+    monkeypatch.setattr(api, "_payload", lambda symbol: api._fetch_payload(symbol))
+    out = api.fg_latest()
+    for it in out["items"]:
+        assert it["value"] is not None
+        assert it["reason"] is None
+        assert it["coverage"]["ratio"] >= index_fg.MIN_COVERAGE

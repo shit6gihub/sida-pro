@@ -92,6 +92,8 @@ def _fetch_payload(symbol: str) -> dict[str, Any]:
         "close": close,
         "chg_pct": chg,
         "bars": len(bars),
+        # 窗口覆盖率随 payload 缓存：稀疏日K（调度中断留下的空洞）必须在这里被看见
+        "coverage": index_fg.window_coverage(bars),
     }
 
 
@@ -125,12 +127,22 @@ def _item(symbol: str) -> dict[str, Any]:
     last = points[-1] if points else None
     as_of = (last or {}).get("trade_date")
     lag = _lag_days(as_of)
+    coverage = pay.get("coverage") or {}
+    ratio = coverage.get("ratio")
+    sparse = bool(coverage.get("checked") and ratio is not None and ratio < index_fg.MIN_COVERAGE)
     if not pay.get("bars"):
         reason = "index_daily 无该指数日K（未回填或采集未覆盖）"
     elif not last:
         reason = "日K为空，无法计算"
     elif last.get("value") is None:
         reason = f"分位窗口不足（需≥{index_fg.MIN_SAMPLES}个交易日，当前{pay['bars']}根）"
+    elif sparse:
+        # 稀疏序列的分位是失真值：宁可不出数，也不给一个看起来正常的错数字
+        reason = (
+            f"日K窗口不完整（近{index_fg.WINDOW}日只有{coverage.get('covered')}/"
+            f"{coverage.get('expected')}个交易日，覆盖率{ratio:.1%}，低于{index_fg.MIN_COVERAGE:.0%}），"
+            "需等日K回填补齐后再计算"
+        )
     else:
         reason = None
     return {
@@ -140,10 +152,12 @@ def _item(symbol: str) -> dict[str, Any]:
         "stale": bool(lag is not None and lag > STALE_DAYS),
         "close": pay.get("close"),
         "chg_pct": pay.get("chg_pct"),
-        "value": None if not last else last.get("value"),
-        "regime": None if not last else last.get("regime"),
-        "components": {} if not last else (last.get("components") or {}),
+        # 覆盖率不足时 value/regime 一律 None：数字不可信就不展示（口径纪律）
+        "value": None if (not last or sparse) else last.get("value"),
+        "regime": None if (not last or sparse) else last.get("regime"),
+        "components": {} if (not last or sparse) else (last.get("components") or {}),
         "bars": pay.get("bars") or 0,
+        "coverage": coverage or None,
         "reason": reason,
     }
 
@@ -221,6 +235,9 @@ def fg_components(
         }
     latest = points[-1]
     prev = points[-2] if len(points) >= 2 else None
+    coverage = (_payload(code).get("coverage") or {})
+    ratio = coverage.get("ratio")
+    sparse = bool(coverage.get("checked") and ratio is not None and ratio < index_fg.MIN_COVERAGE)
 
     def _pct(point: dict | None, key: str) -> float | None:
         if not point:
@@ -232,10 +249,16 @@ def fg_components(
         "symbol": code,
         "name": _BY_SYMBOL[code]["name"],
         "caliber": index_fg.CALIBER,
-        "available": latest.get("value") is not None,
-        "reason": None
-        if latest.get("value") is not None
-        else f"分位窗口不足（需≥{index_fg.MIN_SAMPLES}个交易日）",
+        "available": latest.get("value") is not None and not sparse,
+        "coverage": coverage or None,
+        "reason": (
+            f"日K窗口不完整（近{index_fg.WINDOW}日覆盖率{ratio:.1%}，低于{index_fg.MIN_COVERAGE:.0%}），"
+            "需等日K回填补齐后再计算"
+            if (sparse and latest.get("value") is not None)
+            else None
+            if latest.get("value") is not None
+            else f"分位窗口不足（需≥{index_fg.MIN_SAMPLES}个交易日）"
+        ),
         "latest": {
             "trade_date": latest.get("trade_date"),
             "value": latest.get("value"),

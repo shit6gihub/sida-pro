@@ -122,3 +122,63 @@ def test_reporter_heartbeat_keeps_job_alive(store):
         rep(i / 4, f"计算 {i}")
     assert store.reap_stale() == 0                       # 还活着
     assert store.get(jid)["status"] == "running"
+
+
+def test_reap_stale_also_reaps_orphan_pending(store):
+    """进程在「建行之后、开工之前」死掉会留下 pending 孤儿。
+
+    2026-12-04 生产事故就是这个形态：pending 行没人收尸 → create() 每天把它当
+    「正在跑」复用 → 任务永久静默跳过（指数日K停更 39 天而健康检查全绿）。
+    """
+    from datetime import datetime, timedelta
+
+    jid, _ = store.create("index_daily")
+    assert store.get(jid)["status"] == "pending"
+    old = (datetime.now() - timedelta(minutes=40)).strftime("%Y-%m-%d %H:%M:%S")
+    with store._lock:
+        from sqlalchemy import text
+
+        import src.db.session as dbs
+
+        with dbs.engine.begin() as conn:
+            conn.execute(text("UPDATE app_jobs SET updated_at = :t WHERE id = :i"), {"t": old, "i": jid})
+    reaped = store.reap_stale()
+    assert reaped == 1
+    assert store.get(jid)["status"] == "failed"
+    assert "卡死" in (store.get(jid)["error"] or "")
+    # 收尸后同类任务能重新开起来
+    new_id, is_new = store.create("index_daily")
+    assert is_new is True and new_id != jid
+
+
+def test_create_refuses_to_reuse_stale_active_row(store):
+    """即使 reap 漏收（时钟异常等），create() 也不能把超时的活跃行当「正在跑」。"""
+    from datetime import datetime, timedelta
+
+    jid, _ = store.create("index_daily")
+    old = (datetime.now() - timedelta(minutes=45)).strftime("%Y-%m-%d %H:%M:%S")
+    from sqlalchemy import text
+
+    import src.db.session as dbs
+
+    with dbs.engine.begin() as conn:
+        conn.execute(text("UPDATE app_jobs SET updated_at = :t WHERE id = :i"), {"t": old, "i": jid})
+    # 让 reap 失效，单独验证 create 的兜底分支
+    import src.core.jobs as J
+
+    orig = J.JobStore.reap_stale
+    J.JobStore.reap_stale = lambda self, stall_seconds=J.STALL_SECONDS: 0
+    try:
+        new_id, is_new = store.create("index_daily")
+    finally:
+        J.JobStore.reap_stale = orig
+    assert is_new is True and new_id != jid
+    assert store.get(jid)["status"] == "failed"
+
+
+def test_fresh_pending_still_reused(store):
+    """正常在飞的 pending 不能被误判卡死（否则会并发起第二个同类任务）。"""
+    jid, _ = store.create("theme_mood_scan")
+    again, is_new = store.create("theme_mood_scan")
+    assert is_new is False and again == jid
+    assert store.get(jid)["status"] == "pending"
