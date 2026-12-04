@@ -1,0 +1,238 @@
+"""分指数恐贪（FG）计算与接口单测（2026-12-04）。
+
+只测口径，不联网、不连库：`_load_bars` 一律 monkeypatch 成合成日K。
+重点钉子：
+  ① 权重和为 1、5 维齐全；
+  ② 窗口不足 → None（不是 0），且接口用 `reason` 表达；
+  ③ 反向维（波动率）真的反向；
+  ④ 任一维缺失 → 整体 None（不吞缺口）；
+  ⑤ 分档边界与外部看板一致（20.0 落「极度恐惧」）。
+"""
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from src.core import index_fg
+
+
+def _bars(closes: list[float], *, volumes: list[float] | None = None, start_day: int = 1) -> list[dict]:
+    """合成日K：日期用 2024-01-01 起的连续自然日（计算不依赖交易日历）。"""
+    out = []
+    for i, c in enumerate(closes):
+        day = start_day + i
+        out.append(
+            {
+                "trade_date": f"{2024 + day // 360:04d}-{(day // 30) % 12 + 1:02d}-{day % 28 + 1:02d}",
+                "open": c,
+                "high": c,
+                "low": c,
+                "close": c,
+                "volume": (volumes[i] if volumes else 1000.0),
+            }
+        )
+    return out
+
+
+def _trend_closes(n: int = 400, daily: float = 0.002, base: float = 3000.0) -> list[float]:
+    return [base * (1 + daily) ** i for i in range(n)]
+
+
+def test_weights_sum_to_one_and_cover_five_dims():
+    total = sum(w for _, w in index_fg.WEIGHTS)
+    assert math.isclose(total, 1.0, abs_tol=1e-9)
+    assert [k for k, _ in index_fg.WEIGHTS] == ["momentum", "volatility", "trend", "energy", "bias"]
+    assert set(index_fg.DIM_LABELS) == {k for k, _ in index_fg.WEIGHTS}
+    assert index_fg.INVERTED == {"volatility"}
+
+
+@pytest.mark.parametrize(
+    "value,label",
+    [
+        (0.0, "极度恐惧"),
+        (20.0, "极度恐惧"),
+        (20.1, "恐惧"),
+        (40.0, "恐惧"),
+        (48.2, "中性"),
+        (60.0, "中性"),
+        (60.1, "贪婪"),
+        (80.0, "贪婪"),
+        (80.1, "极度贪婪"),
+        (100.0, "极度贪婪"),
+    ],
+)
+def test_regime_bands(value, label):
+    assert index_fg.regime_of(value) == label
+
+
+def test_regime_none_stays_none():
+    assert index_fg.regime_of(None) is None
+
+
+def test_insufficient_history_returns_none_not_zero():
+    bars = _bars(_trend_closes(80))
+    series = index_fg.compute_series(bars)
+    assert len(series) == 80
+    # 80 根 < MIN_SAMPLES，全部是 None —— 不能拿 79 个点冒充一年分位
+    assert all(p.value is None for p in series)
+    assert all(p.pcts["momentum"] is None for p in series)
+
+
+def test_full_history_produces_value_in_range():
+    series = index_fg.compute_series(_bars(_trend_closes(400)))
+    last = series[-1]
+    assert last.value is not None
+    assert 0.0 <= last.value <= 100.0
+    assert all(last.pcts[k] is not None for k in ("momentum", "trend", "energy", "bias"))
+    # 单边上涨 → 动量/趋势/乖离都在高分位
+    assert last.pcts["momentum"] > 60
+    assert last.pcts["trend"] > 60
+
+
+def test_volatility_is_inverted():
+    """同一条上涨路径，末尾波动放大的那组应拿到更高的波动分位、更低的读数。"""
+    import random
+
+    rnd = random.Random(7)
+    calm, wild = [], []
+    px = 3000.0
+    for i in range(400):
+        px *= 1.0008 * (1 + rnd.uniform(-0.002, 0.002))
+        calm.append(px)
+        spike = 1 + (rnd.uniform(0.015, 0.03) * (1 if i % 2 else -1)) if i >= 380 else 0.0
+        wild.append(px * (1 + spike))
+    calm_last = index_fg.compute_series(_bars(calm))[-1]
+    wild_last = index_fg.compute_series(_bars(wild))[-1]
+    assert calm_last.pcts["volatility"] < wild_last.pcts["volatility"]
+    # 反向维：波动分位越高，实际参与加权的贡献越低
+    assert (100 - calm_last.pcts["volatility"]) > (100 - wild_last.pcts["volatility"])
+
+
+def test_value_is_exact_weighted_sum_with_vol_inverted():
+    """合成值 = Σ 分位×权重，波动维取 (100-分位)；不许有隐藏变换。"""
+    last = index_fg.compute_series(_bars(_trend_closes(400)))[-1]
+    expect = 0.0
+    for key, weight in index_fg.WEIGHTS:
+        pct = last.pcts[key]
+        expect += ((100 - pct) if key in index_fg.INVERTED else pct) * weight
+    assert math.isclose(last.value, expect, abs_tol=1e-9)
+
+
+def test_missing_dimension_makes_value_none():
+    """没有成交量也没有成交额 → 量能维不可得 ⇒ 整体 None（不吞缺口）。"""
+    bars = _bars(_trend_closes(400))
+    for b in bars:
+        b.pop("volume", None)
+    series = index_fg.compute_series(bars)
+    assert series[-1].pcts["energy"] is None
+    assert series[-1].value is None
+
+
+def test_amount_fallback_for_energy():
+    bars = _bars(_trend_closes(400))
+    for i, b in enumerate(bars):
+        b.pop("volume", None)
+        b["amount"] = 1e8 * (1 + (i % 7))
+    series = index_fg.compute_series(bars)
+    assert series[-1].pcts["energy"] is not None
+    assert series[-1].value is not None
+
+
+def test_bad_close_row_poisons_only_its_window():
+    bars = _bars(_trend_closes(400))
+    bars[-1]["close"] = None
+    series = index_fg.compute_series(bars)
+    assert series[-1].value is None  # 当日不可算
+    assert series[-2].value is not None  # 前一日不受影响
+
+
+def test_divergence_requires_two_valid_points():
+    assert index_fg.divergence([None, 32.9]) is None
+    assert index_fg.divergence([None, None]) is None
+    out = index_fg.divergence([32.9, 20.0, 48.2, 26.8])
+    assert out == {"max": 48.2, "min": 20.0, "spread": 28.2}
+
+
+def test_fg_universe_is_known_index_codes():
+    from src.core.index_codes import INDEX_CODES, INDEX_EXCHANGE
+
+    for item in index_fg.FG_UNIVERSE:
+        assert item["symbol"] in INDEX_CODES
+        assert item["symbol"] in INDEX_EXCHANGE
+
+
+def test_api_latest_shape_and_null_semantics(monkeypatch):
+    from src.web.api import index_fg as api
+
+    monkeypatch.setattr(api, "_load_bars", lambda symbol: _bars(_trend_closes(400)))
+    monkeypatch.setattr(api, "_payload", lambda symbol: api._fetch_payload(symbol))
+    out = api.fg_latest()
+    assert out["window"] == index_fg.WINDOW
+    assert len(out["items"]) == len(index_fg.FG_UNIVERSE)
+    assert all(it["value"] is not None for it in out["items"])
+    assert out["divergence"] is not None
+    assert out["weights"][0]["key"] == "momentum"
+
+
+def test_api_latest_without_data_is_explicit(monkeypatch):
+    from src.web.api import index_fg as api
+
+    monkeypatch.setattr(api, "_load_bars", lambda symbol: [])
+    monkeypatch.setattr(api, "_payload", lambda symbol: api._fetch_payload(symbol))
+    out = api.fg_latest()
+    for it in out["items"]:
+        assert it["value"] is None
+        assert it["reason"]
+        assert it["bars"] == 0
+    assert out["divergence"] is None
+
+
+def test_api_components_rejects_unknown_symbol(monkeypatch):
+    from fastapi import HTTPException
+
+    from src.web.api import index_fg as api
+
+    monkeypatch.setattr(api, "_load_bars", lambda symbol: _bars(_trend_closes(400)))
+    monkeypatch.setattr(api, "_payload", lambda symbol: api._fetch_payload(symbol))
+    with pytest.raises(HTTPException) as ei:
+        api.fg_components(symbol="399999")
+    assert ei.value.status_code == 400
+
+
+def test_api_components_returns_five_dims(monkeypatch):
+    from src.web.api import index_fg as api
+
+    monkeypatch.setattr(api, "_load_bars", lambda symbol: _bars(_trend_closes(400)))
+    monkeypatch.setattr(api, "_payload", lambda symbol: api._fetch_payload(symbol))
+    out = api.fg_components(symbol="000001")
+    assert out["available"] is True
+    assert len(out["dims"]) == 5
+    assert all(d["definition"] for d in out["dims"])
+    assert out["prev"] is not None
+
+
+def test_api_series_rejects_unknown_symbol(monkeypatch):
+    from fastapi import HTTPException
+
+    from src.web.api import index_fg as api
+
+    with pytest.raises(HTTPException) as ei:
+        api.fg_series(symbol="HSI", days=30)
+    assert ei.value.status_code == 400
+
+
+def test_rolling_percentile_matches_bruteforce():
+    """滑动有序窗口的分位必须与暴力遍历完全一致（含 None 与并列值）。"""
+    import random
+
+    rnd = random.Random(11)
+    raw = [None if rnd.random() < 0.12 else round(rnd.uniform(-1, 1), 3) for _ in range(120)]
+    got = index_fg._rolling_percentiles(raw, window=30, min_samples=10)
+    for i, value in enumerate(raw):
+        chunk = [v for v in raw[max(0, i - 30 + 1) : i + 1] if v is not None]
+        if value is None or len(chunk) < 10:
+            assert got[i] is None
+            continue
+        expect = 100.0 * sum(1 for v in chunk if v <= value) / len(chunk)
+        assert math.isclose(got[i], expect, abs_tol=1e-9), (i, got[i], expect)

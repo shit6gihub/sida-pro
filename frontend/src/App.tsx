@@ -32,6 +32,7 @@ const CopilotRunDetailPage = lazyWithRetry(() => import('@/pages/copilot/RunDeta
 // v0.4.50 后端接入 → v0.4.52 前端补齐(P1-B): 暗盘资金 TOP 榜页面
 const MainFundsHubPage = lazyWithRetry(() => import('@/pages/MainFundsHub'), 'main-funds-hub-page')
 const MarketMoodHubPage = lazyWithRetry(() => import('@/components/market-mood/MarketMoodHub'), 'market-mood-hub-page')
+const MarketFearGreedPage = lazyWithRetry(() => import('@/pages/MarketFearGreed'), 'market-fear-greed-page')
 const MarketWatchHubPage = lazyWithRetry(() => import('@/components/market-watch/MarketWatchHub'), 'market-watch-hub-page')
 // 连板晋级树(创新 1, 2026-10-24): 盘后复盘三池 + 连板梯队与晋级率(market_replay_daily 消费)
 const ReplayTreePage = lazyWithRetry(() => import('@/pages/ReplayTree'), 'replay-tree-page')
@@ -694,6 +695,8 @@ function App() {
               <Route path="/funds" element={<PermGuard anyOf={['view_dark', 'view_forecast']} myPerms={myPerms}><MainFundsHubPage myPerms={myPerms} isOwner={() => getJwtRole() === 'owner'} /></PermGuard>} />
               <Route path="/market-watch" element={<WorkbenchDestination><MarketWatchHubPage myPerms={myPerms} /></WorkbenchDestination>} />
               <Route path="/market-mood" element={<PermGuard perm="view_quotes" myPerms={myPerms}><MarketMoodHubPage myPerms={myPerms} /></PermGuard>} />
+              {/* 分指数恐贪(2026-12-04): 独立深链；入口仍在 /market-mood 第三视图 */}
+              <Route path="/fear-greed" element={<PermGuard perm="view_quotes" myPerms={myPerms}><MarketFearGreedPage /></PermGuard>} />
               <Route path="/dark-fund-top" element={<PermGuard perm="view_dark" myPerms={myPerms}><LegacyTabRedirect to="/funds?tab=dark" /></PermGuard>} />
               <Route path="/war-report" element={<PermGuard perm="view_forecast" myPerms={myPerms}><LegacyTabRedirect to="/funds?tab=war" /></PermGuard>} />
               {/* 连板晋级树(创新 1, 2026-10-24): 盘后复盘三池, 行情统计非 pro 专属 → view_quotes */}

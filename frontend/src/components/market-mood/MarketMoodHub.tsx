@@ -20,14 +20,15 @@
  */
 import { useId, type ReactNode } from 'react'
 import { Navigate, Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { Activity, ArrowUpRight, GitBranch, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowUpRight, Gauge, GitBranch, type LucideIcon } from 'lucide-react'
 
 import PageTabs from '@/components/PageTabs'
 import ThemeMoodPage from '@/pages/ThemeMood'
 import ReplayTreePage from '@/pages/ReplayTree'
+import MarketFearGreedPage from '@/pages/MarketFearGreed'
 
 /** 视图 key 即 URL `?view=` 的规范值 */
-export type MarketMoodViewKey = 'theme-mood' | 'replay-tree'
+export type MarketMoodViewKey = 'theme-mood' | 'replay-tree' | 'fear-greed'
 
 export const DEFAULT_MARKET_MOOD_VIEW: MarketMoodViewKey = 'theme-mood'
 
@@ -40,6 +41,10 @@ const VIEW_ALIASES: Record<string, MarketMoodViewKey> = {
   'replay-tree': 'replay-tree',
   replaytree: 'replay-tree',
   replay: 'replay-tree',
+  'fear-greed': 'fear-greed',
+  'feargreed': 'fear-greed',
+  'index-fg': 'fear-greed',
+  fg: 'fear-greed',
 }
 
 /** 纯函数: 非法/未知值返回 null(调用方据此回退默认视图并规范化 URL) */
@@ -86,6 +91,18 @@ export const MARKET_MOOD_VIEWS: readonly MarketMoodView[] = [
     legacyPath: '/replay-tree',
     perm: 'view_quotes',
     render: () => <ReplayTreePage />,
+  },
+  {
+    key: 'fear-greed',
+    label: '指数恐贪',
+    hint: '四指数5维250日分位读数(日K衍生)',
+    icon: Gauge,
+    source: '/api/market/fear-greed/* · index_daily(指数日K落库)',
+    caliber:
+      '口径：各指数自身日K衍生5维(动量30%/波动率反20%/趋势20%/量能15%/乖离15%)，每维取过去250交易日滚动分位后加权成0-100；窗口不足120日不出数。读的是位置极端程度，不是买卖信号。',
+    legacyPath: '/fear-greed',
+    perm: 'view_quotes',
+    render: () => <MarketFearGreedPage />,
   },
 ]
 

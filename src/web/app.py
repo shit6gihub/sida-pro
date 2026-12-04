@@ -74,6 +74,7 @@ from src.web.api import (
     market_mainline,
     sentiment_series,
     market_replay,
+    index_fg,
     market_scan,
     seal_quality,
     demon_pool,
@@ -488,6 +489,13 @@ app.include_router(
     market_replay.router,
     prefix="/api/market/replay",
     tags=["market-replay"],
+    dependencies=data_read,
+)
+# 分指数恐贪(2026-12-04): index_daily 日K → 5维250日分位合成; 纯行情只读 → data_read 双轨。
+app.include_router(
+    index_fg.router,
+    prefix="/api/market/fear-greed",
+    tags=["market-fear-greed"],
     dependencies=data_read,
 )
 app.include_router(
