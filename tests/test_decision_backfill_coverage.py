@@ -406,3 +406,40 @@ def test_spawn_and_runner_pass_scan_cap_through(monkeypatch):
     )
     dl.backfill_runner("job-x", engine=object(), limit=7, scan_cap=99)
     assert seen["limit"] == 7 and seen["scan_cap"] == 99
+
+
+# ─────────────────── ③ 回填饥饿: 已尝试过的行不许长期占住扫描窗口 ───────────────────
+
+def test_already_attempted_row_does_not_starve_untouched_row():
+    """生产实证（2026-12-04）：候选排序只有「日期 ASC」，而「T+1/T+3 已填、只差 T+5」的行
+    仍然满足 WHERE → 每轮被重新选中重写同样的值、`filled` 照涨，扫描窗口被它们占死，
+    后面真正可填的行永远轮不到（实测 18 轮 `filled=1500/轮`，`ret_t1` 空值一个没降）。
+
+    本用例：A 已尝试过（filled_at 有值）且只差 T+5（provider 只给 5 根），B 从未碰过且可填。
+    limit=1 时**必须**轮到 B —— 修前会一直选 A。
+    """
+    eng = _engine()
+    _insert(eng, symbol="AAA", trade_date="20260901", price=10.0)
+    _insert(eng, symbol="BBB", trade_date="20260910", price=10.0)
+    with eng.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE decision_log SET ret_t1 = 0.01, hit_t1 = 1, ret_t3 = 0.02, hit_t3 = 1, "
+                "filled_at = '2026-12-04 10:00:00' WHERE symbol = 'AAA'"
+            )
+        )
+    bars = {
+        "AAA": [
+            ("2026-09-01", 10.0), ("2026-09-02", 10.1), ("2026-09-03", 10.2),
+            ("2026-09-04", 10.3), ("2026-09-07", 10.4),
+        ],
+        "BBB": [
+            ("2026-09-10", 10.0), ("2026-09-11", 10.1), ("2026-09-14", 10.2),
+            ("2026-09-15", 10.3), ("2026-09-16", 10.4), ("2026-09-17", 10.5),
+        ],
+    }
+    out = dl.backfill_outcomes(eng, limit=1, series_provider=_provider(bars))
+    assert out["filled"] == 1
+    bbb = _row(eng, "BBB")
+    assert bbb[2] is not None, "limit=1 时被选中的仍是被反复重写的老行（饥饿未修）"
+    assert bbb[0] is not None and bbb[1] is not None

@@ -374,10 +374,17 @@ def backfill_outcomes(
 
     state_col = "outcome_state" if has_state else "NULL"
     # 已标注(永远算不出)的行排到最后: 仍会被看到, 但不许占用窗口头部、不许挤掉可填的行。
+    # 2026-12-04 修正（回填永久饥饿）: 原排序只有「未标注优先 + trade_date ASC」。
+    # 已经填过 T+1/T+3、只差 T+5（远端还没到位）的行**仍然满足 WHERE**，
+    # 于是每轮都被重新选中、重新写同样的值、`filled` 照样 +1 —— 扫描窗口
+    # 就被这批「填了但没填完」的行长期占住，后面真正可填的行（生产实测 2789 只）
+    # 永远轮不到（18 轮跑完 `filled=1500/轮`，`ret_t1` 空值一个没降）。
+    # 现在把「从未碰过」的行排到最前：先 filled_at IS NULL，再按日期。
     order = (
-        "CASE WHEN outcome_state IS NULL THEN 0 ELSE 1 END, trade_date ASC, id ASC"
+        "CASE WHEN outcome_state IS NULL THEN 0 ELSE 1 END, "
+        "CASE WHEN filled_at IS NULL THEN 0 ELSE 1 END, trade_date ASC, id ASC"
         if has_state
-        else "trade_date ASC, id ASC"
+        else "CASE WHEN filled_at IS NULL THEN 0 ELSE 1 END, trade_date ASC, id ASC"
     )
     with engine.connect() as conn:
         pend = conn.execute(
