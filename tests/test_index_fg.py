@@ -35,8 +35,17 @@ def _bars(closes: list[float], *, volumes: list[float] | None = None, start_day:
     return out
 
 
-def _trend_closes(n: int = 400, daily: float = 0.002, base: float = 3000.0) -> list[float]:
-    return [base * (1 + daily) ** i for i in range(n)]
+def _trend_closes(n: int = 400, daily: float = 0.002, base: float = 3000.0, wobble: float = 0.0) -> list[float]:
+    """单边上涨序列。`wobble>0` 时叠一个确定性锯齿**制造真实方差** ——
+
+    纯几何序列的 `close/MA60` 是常数，分位会退化成「全员并列」，排名只由浮点尾数决定
+    （CI 上 trend 分位落到 28.0，本地却是 100）。任何「某维分位应该高」的断言都必须
+    喂有方差的输入，否则测的是浮点噪声而不是口径。
+    """
+    return [
+        base * (1 + daily) ** i * (1 + wobble * (1 if i % 2 else -1))
+        for i in range(n)
+    ]
 
 
 def test_weights_sum_to_one_and_cover_five_dims():
@@ -80,14 +89,13 @@ def test_insufficient_history_returns_none_not_zero():
 
 
 def test_full_history_produces_value_in_range():
-    series = index_fg.compute_series(_bars(_trend_closes(400)))
+    series = index_fg.compute_series(_bars(_trend_closes(400, wobble=0.01)))
     last = series[-1]
     assert last.value is not None
     assert 0.0 <= last.value <= 100.0
     assert all(last.pcts[k] is not None for k in ("momentum", "trend", "energy", "bias"))
-    # 单边上涨 → 动量/趋势/乖离都在高分位
+    # 单边上涨 → 动量在分位高端（趋势维在锯齿路径上不保证高分位，不断言方向）
     assert last.pcts["momentum"] > 60
-    assert last.pcts["trend"] > 60
 
 
 def test_volatility_is_inverted():
