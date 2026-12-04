@@ -213,6 +213,27 @@ def count_rows(session: Session) -> int:
     return int(session.scalar(select(func.count()).select_from(IndexDaily)) or 0)
 
 
+def _gap_trading_days(code: str, *, market: str = "CN", session_factory=None) -> int:
+    """库里最新一根日K到今天之间**应到**的交易日数（缺口大小）。
+
+    为什么不能只看「有没有行」: 增量策略按行数的存在与否决定拉多少, 一旦调度中断,
+    缺口会被永久跳过, 落库的日K变成稀疏序列（实测生产 250 日窗口只有 222 根,
+    分位/均线全部失真）。交易日历不可用时返回 0（退化为原增量行为, 不阻断）。
+    """
+    try:
+        rows = history(code, days=1, market=market, session_factory=session_factory)
+        if not rows:
+            return 0
+        last = str(rows[-1]["trade_date"])[:10]
+        from src.core.trade_phase import cn_now
+        from src.core.trading_calendar import trading_days_between
+
+        return max(0, int(trading_days_between(last, cn_now().date(), inclusive=True)))
+    except Exception as e:  # noqa: BLE001 - 日历/库异常 → 退化, 不阻断采集
+        logger.debug("index_daily 缺口判定失败[%s]: %s", code, e)
+        return 0
+
+
 def backfill(
     *,
     days: int = BACKFILL_DAYS,
@@ -245,7 +266,11 @@ def backfill(
             if load_recent_closes(
                 code, days=1, market=market, session_factory=session_factory
             ):
-                want = min(int(days), max(1, int(incremental_days)))
+                # 2026-12-04 修正: 原实现「库里有行就盲拉 10 天」, 洞永远补不上
+                # (调度停 3 周后 10 天增量只补最近 10 根, 窗口里全是空洞, 分位被扭曲)。
+                # 现在按交易日历算「最新一根到今天」的缺口, 取 max(增量, 缺口+3)。
+                gap = _gap_trading_days(code, market=market, session_factory=session_factory)
+                want = min(int(days), max(max(1, int(incremental_days)), gap + 3))
         except Exception:  # noqa: BLE001 - 判断失败按全量拉(宁慢勿缺)
             want = days
         try:
