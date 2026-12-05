@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from datetime import date
+
 import math
 
 import pytest
@@ -313,3 +315,55 @@ def test_api_keeps_value_when_window_is_complete(monkeypatch):
         assert it["value"] is not None
         assert it["reason"] is None
         assert it["coverage"]["ratio"] >= index_fg.MIN_COVERAGE
+
+
+def test_leverage_label_thresholds():
+    from src.core.index_fg import leverage_label
+
+    assert leverage_label(10) == "去杠杆"
+    assert leverage_label(30) == "温和收缩"
+    assert leverage_label(50) == "平稳"
+    assert leverage_label(70) == "加杠杆"
+    assert leverage_label(95) == "激进加杠杆"
+    assert leverage_label(None) is None
+
+
+def test_leverage_score_needs_history():
+    from src.core.index_fg import leverage_score
+
+    out = leverage_score([(f"2026-01-{i:02d}", 100.0 + i) for i in range(1, 10)])
+    assert out["value"] is None and "不足" in (out["reason"] or "")
+
+
+def test_leverage_score_recent_surge_scores_high():
+    """口径是「变化率的分位」：横盘一年后最后 20 日猛加杠杆 → 分位应接近 100。
+
+    （注意：线性匀速上升的变化率本身是**递减**的，分位反而低 —— 所以测「近端激增」，
+    不是测「一直在涨」。）
+    """
+    from src.core.index_fg import leverage_score
+
+    seq = [(f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}", 1000.0) for i in range(280)]
+    seq += [(f"2026-{(i // 28) + 11:02d}-{(i % 28) + 1:02d}", 1000.0 * (1 + 0.01 * (i + 1))) for i in range(20)]
+    out = leverage_score(seq)
+    assert out["value"] is not None and out["value"] > 90
+    assert out["chg_n_pct"] is not None and out["chg_n_pct"] > 15
+
+
+def test_leverage_score_steady_growth_is_not_high():
+    """匀速扩张不算「激进」：变化率逐年走低，分位应偏低（防「只要在涨就报激进」）。"""
+    from src.core.index_fg import leverage_score
+
+    seq = [(f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}", 1000.0 + i * 5) for i in range(300)]
+    out = leverage_score(seq)
+    assert out["value"] is not None and out["value"] < 50
+
+
+def test_iso_date_normalizes_tq_and_iso():
+    from src.web.api.index_fg import _iso_date
+
+    assert _iso_date("20260922") == "2026-09-22"
+    assert _iso_date("2026-09-22") == "2026-09-22"
+    assert _iso_date(date(2026, 9, 22)) == "2026-09-22"
+    assert _iso_date("") is None
+    assert _iso_date(None) is None
