@@ -1,5 +1,12 @@
 ## [未发布]
 
+### fix-TQ 数值是字符串（2026-12-05）
+
+- TQ `get_market_data` 的 `Amount/Close` 全部是**字符串**（`"1321787.38"`），原实现用 `isinstance(v, (int, float))` 判断 → 20 只 ETF 的成交额全落成 NULL，`rows` 有值但 `amount_yi` 全空。
+- 新增 `_fnum()` 统一 coerce（空串/非数字 → None，不写 0）；东财兜底分支同步改。
+- 实测 TQ `count=420` 对 20 只是支持的（一次批量即回 420 根/只，510300 最新 158.9 亿）。
+- 补字符串数值用例。
+
 ### fix-ETF 成交额改走 TQ 日线（2026-12-05）
 
 - 东财 `push2his` 日K在本机与生产容器都返回 `Server disconnected`（指数日K早已改走腾讯兜底），ETF 成交额首版 20/20 失败、`rows=0`。

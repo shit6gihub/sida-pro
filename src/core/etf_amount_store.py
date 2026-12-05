@@ -73,6 +73,17 @@ def _norm_date(raw: Any) -> str:
     return f"{s_[:4]}-{s_[4:6]}-{s_[6:8]}" if len(s_) >= 8 and s_[:8].isdigit() else ""
 
 
+def _fnum(v: Any) -> float | None:
+    """TQ 返回的是**字符串**数字（`"1321787.38"`），直接 isinstance(float) 会全部丢成 None。"""
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        out = float(v)
+    except (TypeError, ValueError):
+        return None
+    return out if out else None
+
+
 def fetch_tq_daily(code: str, days: int = SYNC_DAYS, *, timeout: float = 25.0) -> list[_DailyBar]:
     """通达信日线（`Amount` 单位**万元** → 亿元）。TQ 不可用返回 []，不写 0。"""
     from marketdata.vendors.tq import tq_rpc
@@ -93,13 +104,13 @@ def fetch_tq_daily(code: str, days: int = SYNC_DAYS, *, timeout: float = 25.0) -
         day = _norm_date(raw_date)
         if not day:
             continue
-        amt = amounts[i] if i < len(amounts) else None
-        close = closes[i] if i < len(closes) else None
+        amt = _fnum(amounts[i]) if i < len(amounts) else None
+        close = _fnum(closes[i]) if i < len(closes) else None
         bars.append(
             {
                 "date": day,
-                "close": float(close) if isinstance(close, (int, float)) else None,
-                "amount_yi": (float(amt) / 1e4) if isinstance(amt, (int, float)) and amt else None,
+                "close": close,
+                "amount_yi": (amt / 1e4) if amt else None,  # 万元 → 亿元
                 "source": "tq",
             }
         )

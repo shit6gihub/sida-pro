@@ -145,6 +145,25 @@ def test_sync_accepts_tq_dict_bars_and_keeps_source(maker):
     assert rows[1][1] == pytest.approx(120.66)
 
 
+def test_fetch_tq_daily_coerces_string_numbers(monkeypatch):
+    """TQ 的数字全是字符串，不 coerce 会全落成 None（实测第一批 20 只全空）。"""
+    node = {
+        "510300.SH": {
+            "Date": ["20261204", "20261203"],
+            "Amount": ["1321787.38", ""],
+            "Close": ["4.183", "4.159"],
+        }
+    }
+    monkeypatch.setattr(
+        "marketdata.vendors.tq.tq_rpc", lambda *a, **k: node, raising=True
+    )
+    bars = store.fetch_tq_daily("510300.SH", 5)
+    assert bars[0]["date"] == "2026-12-03" and bars[1]["date"] == "2026-12-04"
+    assert bars[1]["amount_yi"] == pytest.approx(132.178738)
+    assert bars[1]["close"] == pytest.approx(4.183)
+    assert bars[0]["amount_yi"] is None  # 空串 → None，不是 0
+
+
 def test_norm_date_handles_tq_and_eastmoney_formats():
     assert store._norm_date("20251204") == "2025-12-04"
     assert store._norm_date("2025-12-04") == "2025-12-04"
