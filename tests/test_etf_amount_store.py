@@ -169,3 +169,16 @@ def test_norm_date_handles_tq_and_eastmoney_formats():
     assert store._norm_date("2025-12-04") == "2025-12-04"
     assert store._norm_date("") == ""
     assert store._norm_date("bad") == ""
+
+
+def test_sync_passes_raw_code_not_secid(maker):
+    """sync 必须把原始代码（510300.SH）交给 fetcher；早前传 secid 让 TQ 查不到、
+    东财兜底再把 1.510300 二次转成 0.1，20 只全灭（2026-12-05 实测）。"""
+    seen: list[str] = []
+
+    def spy(code, days):
+        seen.append(code)
+        return [{"date": "2026-12-04", "close": 4.1, "amount_yi": 100.0, "source": "tq"}]
+
+    store.sync(days=10, codes=["510300.SH"], fetcher=spy, session_factory=maker)
+    assert seen == ["510300.SH"]

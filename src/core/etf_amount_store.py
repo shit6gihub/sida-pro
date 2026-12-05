@@ -171,7 +171,7 @@ def sync(
     *,
     days: int = SYNC_DAYS,
     codes: Sequence[str] | None = None,
-    fetcher: Callable[[str, int], list[Any]] | None = None,
+    fetcher: Callable[[str, int], list[Any]] | None = None,  # (代码, 天数) → bars
     session_factory=None,
 ) -> dict:
     """拉取 ETF 日K（带成交额）→ upsert。返回统计，不抛。"""
@@ -192,7 +192,10 @@ def sync(
 
     for code in targets:
         try:
-            bars = fetcher(secid_of(code), int(days))
+            # 传给 fetcher 的必须是**原始代码**（TQ 要 `510300.SH`）；东财 secid 由
+            # fetch_eastmoney_daily 内部自己转 —— 早前误传 secid 导致 TQ 查不到、
+            # 兜底再把 `1.510300` 二次转成 `0.1`，20 只全灭。
+            bars = fetcher(code, int(days))
         except Exception as e:  # noqa: BLE001 - 单只失败不影响其余
             fail += 1
             details.append({"code": code, "error": f"{type(e).__name__}: {e}"[:120]})
