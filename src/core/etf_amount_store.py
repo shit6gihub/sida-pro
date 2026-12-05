@@ -80,7 +80,8 @@ def sync(
     targets = list(codes or table.keys())
 
     if session_factory is None:
-        from src.web.database import SessionLocal as session_factory  # type: ignore[assignment]
+        # B4.1: core 不许依赖 src.web。这里用**中立层** src.db.session（core 可直接用）。
+        from src.db.session import SessionLocal as session_factory  # type: ignore[assignment]
 
     for code in targets:
         try:
@@ -138,7 +139,8 @@ def per_etf_stats(*, days: int = WINDOW, session_factory=None) -> dict:
     from sqlalchemy import text
 
     if session_factory is None:
-        from src.web.database import SessionLocal as session_factory  # type: ignore[assignment]
+        # B4.1: core 不许依赖 src.web。这里用**中立层** src.db.session（core 可直接用）。
+        from src.db.session import SessionLocal as session_factory  # type: ignore[assignment]
 
     items: list[dict[str, Any]] = []
     with session_factory() as sess:

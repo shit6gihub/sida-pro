@@ -1,5 +1,10 @@
 ## [未发布]
 
+### fix-ETF 成交额仓储去掉 core→web 依赖（2026-12-05）
+
+- `src/core/etf_amount_store.py` 原先 `from src.web.database import SessionLocal`，撞上 B4.1「core 不得依赖 src.web」门禁（CI shard 1 红）。改用**中立层** `src.db.session.SessionLocal`，语义不变、无 allowlist 例外。
+- 同步迁移钉子的第三处：`tests/test_prediction_outcome_ownership_integrity.py` 的 applied 集合补 255。
+
 ### feat-ETF 250日分位与杠杆资金激进度（2026-12-05）
 
 - 新增迁移 255 `etf_daily_amount`：20 只国家队宽基 ETF 的**日成交额**（东财日K f57，元→亿元，缺失记 NULL 不写 0）。`klines` 只有 volume 没有 amount、`etf_minute_flow` 只覆盖上线后几十个交易日，都算不出 250 日分位；新表按 (代码, 交易日) 幂等 upsert，新增交易日 15:40 调度 `etf-amount-daily` 增量补齐（首次可一次拉 420 天）。
