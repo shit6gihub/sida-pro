@@ -117,3 +117,13 @@ def test_stats_insufficient_samples_explains(maker):
     item = out["items"][0]
     assert item["pct_250"] is None
     assert "样本不足" in (item["reason"] or "")
+
+
+def test_secid_handles_exchange_suffix():
+    """`ETF_BASKET` 的代码带后缀（510300.SH）；直接拼会得到 `1.510300.SH`，
+    东财直接断连 —— 实测 20 只全军覆没（2026-12-05 第一版上线后即踩到）。"""
+    assert store.secid_of("510300.SH") == "1.510300"
+    assert store.secid_of("159919.SZ") == "0.159919"
+    # 不带后缀时按代码判市
+    assert store.secid_of("510300") == "1.510300"
+    assert store.secid_of("159919") == "0.159919"

@@ -42,11 +42,21 @@ def basket() -> list[tuple[str, str, str]]:
 
 
 def secid_of(code: str) -> str:
-    """ETF 代码 → 东财 secid（沪 1.xxxxxx / 深 0.xxxxxx）。只按交易所前缀，不猜市场。"""
+    """ETF 代码 → 东财 secid（沪 `1.xxxxxx` / 深 `0.xxxxxx`）。
+
+    `ETF_BASKET` 里的代码**带交易所后缀**（`510300.SH`），不能直接拼 secid
+    （实测拼出 `1.510300.SH` → 东财直接断连、20 只全军覆没）。有后缀就以后缀为准，
+    没有才回落到 `_cn_exchange()` 判市。
+    """
     from marketdata.symbol import _cn_exchange
 
-    ex = _cn_exchange(str(code))
-    return f"{'1' if ex == 'sh' else '0'}.{code}"
+    raw = str(code).strip()
+    head, _, suffix = raw.partition(".")
+    suffix = suffix.upper()
+    if suffix in ("SH", "SZ"):
+        return f"{'1' if suffix == 'SH' else '0'}.{head}"
+    ex = _cn_exchange(head)
+    return f"{'1' if ex == 'sh' else '0'}.{head}"
 
 
 def _upsert_sql() -> str:

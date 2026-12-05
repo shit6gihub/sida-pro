@@ -64,6 +64,8 @@ type LeverageResp = {
   label: string | null
   reason: string | null
   series_points: number
+  lag_trading_days?: number | null
+  stale?: boolean
 }
 type CompResp = {
   symbol: string
@@ -461,7 +463,13 @@ export default function MarketFearGreedPage() {
             {safeFixed(lev.chg_n_pct, 2)}%
           </span>
         ) : null}
-        {lev?.as_of ? <span className="text-xs text-muted-foreground">基准日·{fmtDate(lev.as_of)}（两融 T+1 披露）</span> : null}
+        {lev?.as_of ? (
+          <span className="text-xs text-muted-foreground">
+            基准日·{fmtDate(lev.as_of)}（两融 T+1 披露
+            {typeof lev.lag_trading_days === 'number' ? `，滞后 ${lev.lag_trading_days} 个交易日` : ''}）
+          </span>
+        ) : null}
+        {lev?.stale ? <span className="text-xs text-stock-down">序列已停更，读数非当前</span> : null}
         <span className="w-full text-xs text-muted-foreground">
           {lev?.reason ?? `口径：两融余额 ${lev?.window ?? 20} 交易日变化率，取过去 ${lev?.pct_window ?? 250} 个交易日变化率的分位（0-100）。`}
         </span>
