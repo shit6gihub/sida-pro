@@ -982,6 +982,26 @@ async def lifespan(app):
         except Exception as e:
             logger.error(f"指数日K落库注册失败: {e}")
 
+        # ETF 每日成交额(2026-12-05): 20 只国家队宽基 ETF 的日成交额, 供 250 日分位/连续放量。
+        try:
+            from src.core.etf_amount_store import run_job as run_etf_amount_job
+
+            rt.scheduler.scheduler.add_job(
+                run_etf_amount_job,
+                "cron",
+                day_of_week="mon-fri",
+                hour=15,
+                minute=40,
+                id="etf-amount-daily",
+                name="ETF 每日成交额落库",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            logger.info("ETF 每日成交额落库已注册(交易日 15:40)")
+        except Exception as e:
+            logger.error(f"ETF 成交额落库注册失败: {e}")
+
         # 龙虎榜每日增量(2026-09-10, 妖股因子 lhb 维数据底座): 交易日 17:45
         # 榜单 ~17:30 发布 → 拉近 3 个交易日落 dragon_tiger_events → 有新行的股票因子重算
         try:

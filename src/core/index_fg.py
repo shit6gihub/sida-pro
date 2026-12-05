@@ -336,6 +336,76 @@ def window_coverage(bars: Sequence[Mapping[str, Any]], *, window: int = WINDOW) 
     return out
 
 
+#: 杠杆资金激进度：两融余额的 20 交易日变化率，再取 250 日分位（0-100）。
+LEVERAGE_WINDOW = 20
+LEVERAGE_LABELS: tuple[tuple[float, str], ...] = (
+    (20.0, "去杠杆"),
+    (40.0, "温和收缩"),
+    (60.0, "平稳"),
+    (80.0, "加杠杆"),
+)
+LEVERAGE_TOP = "激进加杠杆"
+
+
+def leverage_score(margins: Sequence[tuple[str, float | None]]) -> dict[str, Any]:
+    """两融余额序列 → 「激进度」0-100 + 档位。
+
+    `margins` 是 [(trade_date, 融资余额+融券余额 或 单一余额)] 升序。
+    口径：先算 `LEVERAGE_WINDOW` 个交易日的变化率（与自身 N 日前比），
+    再取该变化率在过去 `WINDOW` 个交易日内的分位 —— 分位高=这段杠杆扩张比过去一年更猛。
+    样本不足（<MIN_SAMPLES）→ `value=None` + `reason`，不补 0、不外推。
+    """
+    clean = [(str(d)[:10], float(v)) for d, v in margins if v is not None]
+    out: dict[str, Any] = {
+        "value": None,
+        "label": None,
+        "chg_n": None,
+        "chg_n_pct": None,
+        "coverage": {"checked": False, "covered": len(clean), "expected": None, "ratio": None},
+        "reason": None,
+    }
+    if len(clean) < LEVERAGE_WINDOW + 1:
+        out["reason"] = f"两融序列不足（需>{LEVERAGE_WINDOW}个交易日，当前{len(clean)}）"
+        return out
+    last_date, last_val = clean[-1]
+    prev_date, prev_val = clean[-(LEVERAGE_WINDOW + 1)]
+    if prev_val == 0:
+        out["reason"] = "两融基准日为 0，变化率不可算"
+        return out
+    chg = last_val / prev_val - 1.0
+    hist = []
+    for i in range(LEVERAGE_WINDOW, len(clean)):
+        base = clean[i - LEVERAGE_WINDOW][1]
+        if base:
+            hist.append((clean[i][0], clean[i][1] / base - 1.0))
+    pct = _rolling_percentiles([v for _, v in hist], WINDOW, MIN_SAMPLES)
+    value = pct[-1] if pct else None
+    out.update(
+        {
+            "as_of": last_date,
+            "balance": round(last_val, 2),
+            "base_date": prev_date,
+            "chg_n": LEVERAGE_WINDOW,
+            "chg_n_pct": round(chg * 100.0, 2),
+            "value": None if value is None else round(value, 1),
+            "label": None if value is None else leverage_label(value),
+        }
+    )
+    if value is None:
+        out["reason"] = f"分位样本不足（需≥{MIN_SAMPLES}个交易日的变化率，当前{len(hist)}）"
+    return out
+
+
+def leverage_label(value: float | None) -> str | None:
+    """激进度 → 档位文案（纯函数，UI 与接口同源）。"""
+    if value is None:
+        return None
+    for upper, label in LEVERAGE_LABELS:
+        if value <= upper:
+            return label
+    return LEVERAGE_TOP
+
+
 def divergence(values: Iterable[float | None]) -> dict[str, Any] | None:
     """多指数读数分化：最强/最弱/极差。有效样本 < 2 → None（不拿单点算分化）。"""
     valid = [v for v in values if v is not None]
@@ -347,7 +417,10 @@ def divergence(values: Iterable[float | None]) -> dict[str, Any] | None:
 
 __all__ = [
     "CALIBER",
+    "LEVERAGE_WINDOW",
     "MIN_COVERAGE",
+    "leverage_label",
+    "leverage_score",
     "window_coverage",
     "DIM_DEFINITIONS",
     "DIM_LABELS",

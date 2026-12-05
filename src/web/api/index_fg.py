@@ -283,3 +283,45 @@ def fg_components(
             for key, weight in index_fg.WEIGHTS
         ],
     }
+
+@router.get("/leverage")
+def fg_leverage(days: int = Query(300, ge=60, le=800)) -> dict:
+    """杠杆资金激进度：两融余额的 20 交易日变化率 → 250 日分位（0-100）。
+
+    数据源 `market_sentiment_daily.margin_fin_balance / margin_sec_balance`（TQ 序列落库）。
+    两融本身是 **T+1** 披露：`as_of` 是库里最后一天，基准日滞后必须照实显示，不改数。
+    """
+    from sqlalchemy import text
+
+    from src.web.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        rows = db.execute(
+            text(
+                "SELECT trade_date, margin_fin_balance, margin_sec_balance "
+                "FROM market_sentiment_daily WHERE market='CN' "
+                "ORDER BY trade_date DESC LIMIT :n"
+            ),
+            {"n": days},
+        ).fetchall()
+    finally:
+        db.close()
+    seq: list[tuple[str, float | None]] = []
+    for d, fin, sec in reversed(rows):
+        total = None
+        if fin is not None or sec is not None:
+            total = float(fin or 0) + float(sec or 0)
+        seq.append((str(d)[:10], total))
+    scored = index_fg.leverage_score(seq)
+    return {
+        "caliber": (
+            "口径：两融余额（融资+融券）的 20 交易日变化率，取过去 250 个交易日变化率的分位（0-100）。"
+            "两融为 T+1 披露，as_of 是库内最后一天；样本不足不出数，不补 0。"
+        ),
+        "window": index_fg.LEVERAGE_WINDOW,
+        "pct_window": index_fg.WINDOW,
+        "min_samples": index_fg.MIN_SAMPLES,
+        "series_points": len(seq),
+        **scored,
+    }

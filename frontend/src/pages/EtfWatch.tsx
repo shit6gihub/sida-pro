@@ -33,6 +33,29 @@ import PageHeader from '@/components/PageHeader'
 import { safeFixed, safeNetInflow } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+/** 逐只 ETF 的日成交额统计（/etf-watch/per-etf）：250 日分位 + 连续放量天数。 */
+type PerEtfItem = {
+  code: string
+  name: string
+  target: string
+  as_of: string | null
+  amount_yi: number | null
+  ma20_yi: number | null
+  ratio: number | null
+  pct_250: number | null
+  consecutive_up: number
+  samples: number
+  reason: string | null
+}
+type PerEtfResp = {
+  caliber: string
+  window: number
+  min_samples: number
+  as_of: string | null
+  count: number
+  items: PerEtfItem[]
+}
+
 type IntradayPoint = {
   minute: string
   amount_yi: number | null
@@ -304,6 +327,7 @@ export default function EtfWatchPage() {
   const [intraday, setIntraday] = useState<IntradayResp | null>(null)
   const [support, setSupport] = useState<SupportResp | null>(null)
   const [daily, setDaily] = useState<DailyResp | null>(null)
+  const [perEtf, setPerEtf] = useState<PerEtfResp | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [dailyDays, setDailyDays] = useState(20)
@@ -320,6 +344,10 @@ export default function EtfWatchPage() {
       setIntraday(i)
       setSupport(s)
       setDaily(d)
+      // 逐只 250 日分位单独取：接口/表未就绪时整页照常可用
+      setPerEtf(
+        await fetchAPI<PerEtfResp>('/etf-watch/per-etf?days=250', { cacheMode: false }).catch(() => null),
+      )
     } catch (e) {
       setError((e as Error)?.message || '加载失败')
     } finally {
@@ -649,6 +677,57 @@ export default function EtfWatchPage() {
                 </p>
               </>
             )}
+          </Section>
+
+          <Section
+            title="逐只 ETF 成交额分位"
+            desc={`20 只国家队宽基 ETF 的日成交额（东财日K，亿元）：放量倍数 = 当日 / 近 20 日均值；250 日分位 = 最新值在最近 ${perEtf?.window ?? 250} 个已覆盖交易日中的位置；连续放量天数 = 成交额持续高于近 20 日均值的连续交易日数。`}
+            extra={
+              perEtf?.as_of ? (
+                <span className="text-[12px] text-muted-foreground">基准日 {perEtf.as_of}</span>
+              ) : null
+            }
+          >
+            {!perEtf || perEtf.count === 0 ? (
+              <div className="rounded-lg bg-s2 px-3 py-3 text-[14px] text-muted-foreground">
+                暂无逐只日成交额数据（表 etf_daily_amount 未回填，待收盘后 15:40 任务写入）。
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-[14px]">
+                  <thead>
+                    <tr className="text-left text-[12px] text-muted-foreground">
+                      <th className="py-1.5 font-normal">名称</th>
+                      <th className="py-1.5 font-normal">跟踪指数</th>
+                      <th className="py-1.5 text-right font-normal">成交额(亿)</th>
+                      <th className="py-1.5 text-right font-normal">20 日均(亿)</th>
+                      <th className="py-1.5 text-right font-normal">放量倍数</th>
+                      <th className="py-1.5 text-right font-normal">250 日分位</th>
+                      <th className="py-1.5 text-right font-normal">连续放量</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {perEtf.items.map((it) => (
+                      <tr key={it.code} className="border-t border-border" title={it.reason ?? undefined}>
+                        <td className="py-1.5">{it.name}</td>
+                        <td className="py-1.5 text-muted-foreground">{it.target}</td>
+                        <td className="py-1.5 text-right font-num tabular-nums">{fmt(it.amount_yi, 1)}</td>
+                        <td className="py-1.5 text-right font-num tabular-nums text-muted-foreground">{fmt(it.ma20_yi, 1)}</td>
+                        <td className="py-1.5 text-right font-num tabular-nums">{it.ratio === null ? '--' : `${safeFixed(it.ratio, 2)}x`}</td>
+                        <td className="py-1.5 text-right font-num tabular-nums">{fmt(it.pct_250, 1)}</td>
+                        <td className="py-1.5 text-right font-num tabular-nums">
+                          {it.consecutive_up > 0 ? `${it.consecutive_up} 天` : '--'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="mt-2 text-[12px] leading-6 text-muted-foreground">
+              {perEtf?.caliber ?? '分位按本表实际覆盖的交易日计算'}{' '}
+              分位样本不足 120 日显示 <span className="font-num">--</span>（不补 0、不拿短样本冒充一年）。
+            </p>
           </Section>
 
           <div className="rounded-xl bg-card p-4 text-[12px] leading-6 text-muted-foreground">
