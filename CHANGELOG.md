@@ -1,5 +1,11 @@
 ## [未发布]
 
+### fix-ETF 成交额改走 TQ 日线（2026-12-05）
+
+- 东财 `push2his` 日K在本机与生产容器都返回 `Server disconnected`（指数日K早已改走腾讯兜底），ETF 成交额首版 20/20 失败、`rows=0`。
+- 默认取数改为 **TQ `get_market_data(period="1d", count=N)`**（`Amount` 单位万元 → 亿元，与分钟流同源），东财兜底；`source` 列照实记 `tq`/`eastmoney`。
+- `sync()` 支持 dict 形态 bar（TQ）与 Bar 对象（东财）两种输入；补 `_norm_date`（`20251204`/`2025-12-04` 双向）与 source 落库用例。
+
 ### fix-ETF secid 与两融滞后标注（2026-12-05）
 
 - `etf_amount_store.secid_of()` 处理带交易所后缀的代码（`510300.SH` → `1.510300`）：第一版直接拼成 `1.510300.SH`，东财断连、20 只 ETF 全失败（上线后首次回填实测 0 成功）。
