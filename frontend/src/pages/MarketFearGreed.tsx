@@ -53,6 +53,18 @@ type LatestResp = {
 type SeriesPoint = { trade_date: string; value: number | null; regime: string | null; close?: number | null }
 type SeriesResp = { symbol: string; name: string; count: number; items: SeriesPoint[] }
 type CompDim = { key: string; label: string; weight: number; definition: string; latest: number | null; prev: number | null }
+type LeverageResp = {
+  caliber: string
+  window: number
+  pct_window: number
+  as_of?: string
+  balance?: number
+  chg_n_pct?: number
+  value: number | null
+  label: string | null
+  reason: string | null
+  series_points: number
+}
 type CompResp = {
   symbol: string
   name: string
@@ -304,6 +316,7 @@ export default function MarketFearGreedPage() {
   const [seriesMap, setSeriesMap] = useState<Record<string, SeriesResp>>({})
   const [selected, setSelected] = useState<string>('000001')
   const [comp, setComp] = useState<CompResp | null>(null)
+  const [lev, setLev] = useState<LeverageResp | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
 
@@ -327,6 +340,8 @@ export default function MarketFearGreedPage() {
       })
       setSeriesMap(next)
       if (symbols.length && !symbols.includes(selected)) setSelected(symbols[0])
+      // 杠杆资金激进度（两融）：与恐贪彼此独立，取不到不影响主读数
+      setLev(await fetchAPI<LeverageResp>('/market/fear-greed/leverage', { cacheMode: false }).catch(() => null))
     } catch (e) {
       setErr(e instanceof Error ? e.message : '请求失败')
     } finally {
@@ -434,6 +449,23 @@ export default function MarketFearGreedPage() {
           （分位读数差，不是涨跌幅）。
         </p>
       ) : null}
+
+      {/* 杠杆资金激进度（两融，T+1 披露） */}
+      <section className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-border pb-3">
+        <h2 className="text-[16px]">杠杆资金激进度</h2>
+        <span className="font-mono text-[20px] leading-none tabular-nums">{fmt1(lev?.value)}</span>
+        <span className="text-[14px] text-muted-foreground">{lev?.label ?? (lev?.reason ? '无数据' : '--')}</span>
+        {typeof lev?.chg_n_pct === 'number' ? (
+          <span className="font-mono text-[14px] tabular-nums text-muted-foreground">
+            近 {lev.window} 日两融余额 {lev.chg_n_pct >= 0 ? '+' : ''}
+            {safeFixed(lev.chg_n_pct, 2)}%
+          </span>
+        ) : null}
+        {lev?.as_of ? <span className="text-xs text-muted-foreground">基准日·{fmtDate(lev.as_of)}（两融 T+1 披露）</span> : null}
+        <span className="w-full text-xs text-muted-foreground">
+          {lev?.reason ?? `口径：两融余额 ${lev?.window ?? 20} 交易日变化率，取过去 ${lev?.pct_window ?? 250} 个交易日变化率的分位（0-100）。`}
+        </span>
+      </section>
 
       {/* 主图 + 5 维拆解：左图右值，窄屏堆叠 */}
       <section className="grid gap-4 border-b border-border pb-4 lg:grid-cols-[1fr_320px]">

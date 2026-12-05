@@ -7470,6 +7470,44 @@ def _m250_prediction_outcome_versions_and_system_scope(conn: Connection) -> None
         )
 
 
+def _m255_etf_daily_amount(conn: Connection) -> None:
+    """ETF 每日成交额（2026-12-05）。
+
+    为什么需要：ETF 页要回答「这只宽基 ETF 今天的成交额在过去一年里算不算异常」，
+    而 `klines` 表**没有 amount 列**（只有 volume），`etf_minute_flow` 也只有上线以来的
+    几十个交易日 —— 都不足以算 250 日分位。上游东财日K带 f57 成交额，按
+    (etf_code, trade_date) 落一张小表，每日收盘后增量 upsert，页面只读。
+
+    口径：
+    - `amount_yi` 单位**亿元**（源端是元，入表前 ÷1e8）；缺失记 NULL，绝不写 0；
+    - `source` 记真实取数源（eastmoney/tencent/unknown），读侧照实回报；
+    - 只覆盖国家队 20 只篮子（`tq_etf_watch.ETF_BASKET`），不是全市场。
+    """
+    if _has_table(conn, "etf_daily_amount"):
+        return
+    conn.execute(
+        text(
+            """
+CREATE TABLE IF NOT EXISTS etf_daily_amount (
+    etf_code VARCHAR(16) NOT NULL,
+    trade_date VARCHAR(10) NOT NULL,
+    amount_yi DOUBLE PRECISION,
+    close DOUBLE PRECISION,
+    source VARCHAR(24),
+    updated_at TIMESTAMP,
+    PRIMARY KEY (etf_code, trade_date)
+)
+"""
+        )
+    )
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS idx_etf_daily_amount_date "
+            "ON etf_daily_amount (trade_date)"
+        )
+    )
+
+
 def _m251_national_team_holdings(conn: Connection) -> None:
     """国家队（汇金/证金/外汇局三平台）季度持仓表（2026-11-18）。
 
@@ -7884,6 +7922,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(252, "national_team_holder_registry", _m252_national_team_holder_registry),
     Migration(253, "board_replay_snapshot_name", _m253_board_replay_snapshot_name),
     Migration(254, "session_validation", _m254_session_validation),
+    Migration(255, "etf_daily_amount", _m255_etf_daily_amount),
 )
 
 

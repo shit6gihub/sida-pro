@@ -136,3 +136,14 @@ def get_support(days: int = Query(default=750, ge=30, le=1500)) -> dict:
 def get_daily(days: int = Query(default=30, ge=5, le=120)) -> dict:
     """日度：总成交额 / 分类成交额 / 市场份额变动（SC8 份额变动仅市场级）。"""
     return feed.daily_payload(_feed_run, _int_param(days, 30))
+
+@router.get("/per-etf")
+def get_per_etf(days: int = Query(default=250, ge=60, le=400)) -> dict:
+    """逐只 ETF 的成交额统计：最新/20 日均值/放量倍数/250 日分位/连续放量天数。
+
+    数据源 `etf_daily_amount`（东财日K f57，收盘后 15:40 落库），只覆盖国家队 20 只篮子。
+    样本不足按 `reason` 显式无数据，不补 0、不拿短样本冒充一年分位。
+    """
+    from src.core import etf_amount_store
+
+    return etf_amount_store.per_etf_stats(days=days)
