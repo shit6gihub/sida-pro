@@ -314,6 +314,17 @@ def fg_leverage(days: int = Query(300, ge=60, le=800)) -> dict:
             total = float(fin or 0) + float(sec or 0)
         seq.append((str(d)[:10], total))
     scored = index_fg.leverage_score(seq)
+    # 两融是 T+1 披露，但序列本身可能长期断更（TQ SCJYVALUE 停更时实测能差两个月）。
+    # 滞后按**交易日历**算，超过 3 个交易日就显式标 stale —— 不改数、不外推。
+    lag = None
+    if scored.get("as_of"):
+        try:
+            from src.core.trade_phase import cn_now
+            from src.core.trading_calendar import trading_days_between
+
+            lag = int(trading_days_between(scored["as_of"], cn_now().date(), inclusive=True))
+        except Exception:  # noqa: BLE001 - 日历不可用 → 不给滞后结论
+            lag = None
     return {
         "caliber": (
             "口径：两融余额（融资+融券）的 20 交易日变化率，取过去 250 个交易日变化率的分位（0-100）。"
@@ -323,5 +334,7 @@ def fg_leverage(days: int = Query(300, ge=60, le=800)) -> dict:
         "pct_window": index_fg.WINDOW,
         "min_samples": index_fg.MIN_SAMPLES,
         "series_points": len(seq),
+        "lag_trading_days": lag,
+        "stale": bool(lag is not None and lag > 3),
         **scored,
     }

@@ -1,5 +1,11 @@
 ## [未发布]
 
+### fix-ETF secid 与两融滞后标注（2026-12-05）
+
+- `etf_amount_store.secid_of()` 处理带交易所后缀的代码（`510300.SH` → `1.510300`）：第一版直接拼成 `1.510300.SH`，东财断连、20 只 ETF 全失败（上线后首次回填实测 0 成功）。
+- `/api/market/fear-greed/leverage` 增加 `lag_trading_days` / `stale`：两融序列可能长期断更（实测库内止于 2026-09-22），超过 3 个交易日即在页面标「序列已停更，读数非当前」，不改数。”
+- 补 `secid_of` 后缀用例。
+
 ### fix-ETF 成交额仓储去掉 core→web 依赖（2026-12-05）
 
 - `src/core/etf_amount_store.py` 原先 `from src.web.database import SessionLocal`，撞上 B4.1「core 不得依赖 src.web」门禁（CI shard 1 红）。改用**中立层** `src.db.session.SessionLocal`，语义不变、无 allowlist 例外。
