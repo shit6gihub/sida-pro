@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence, TypedDict
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +59,92 @@ def secid_of(code: str) -> str:
     return f"{'1' if ex == 'sh' else '0'}.{head}"
 
 
+
+
+class _DailyBar(TypedDict):
+    date: str
+    close: float | None
+    amount_yi: float | None
+
+
+def _norm_date(raw: Any) -> str:
+    """TQ/东财日期 → YYYY-MM-DD。TQ 日线可能是 `20251204` 或 `2025-12-04`。"""
+    s_ = str(raw or "").strip().replace("-", "").replace("/", "")
+    return f"{s_[:4]}-{s_[4:6]}-{s_[6:8]}" if len(s_) >= 8 and s_[:8].isdigit() else ""
+
+
+def fetch_tq_daily(code: str, days: int = SYNC_DAYS, *, timeout: float = 25.0) -> list[_DailyBar]:
+    """通达信日线（`Amount` 单位**万元** → 亿元）。TQ 不可用返回 []，不写 0。"""
+    from marketdata.vendors.tq import tq_rpc
+
+    payload = tq_rpc(
+        "get_market_data",
+        {"stock_list": [code], "period": "1d", "count": int(days)},
+        timeout=timeout,
+    )
+    node = (payload or {}).get(code) if isinstance(payload, dict) else None
+    if not isinstance(node, dict):
+        return []
+    dates = node.get("Date") or []
+    amounts = node.get("Amount") or []
+    closes = node.get("Close") or []
+    bars: list[_DailyBar] = []
+    for i, raw_date in enumerate(dates):
+        day = _norm_date(raw_date)
+        if not day:
+            continue
+        amt = amounts[i] if i < len(amounts) else None
+        close = closes[i] if i < len(closes) else None
+        bars.append(
+            {
+                "date": day,
+                "close": float(close) if isinstance(close, (int, float)) else None,
+                "amount_yi": (float(amt) / 1e4) if isinstance(amt, (int, float)) and amt else None,
+                "source": "tq",
+            }
+        )
+    bars.sort(key=lambda b: b["date"])
+    return bars
+
+
+def fetch_eastmoney_daily(secid: str, days: int = SYNC_DAYS) -> list[_DailyBar]:
+    """东财日K兜底（f57 成交额，单位元）。本机常断连，云机/其它环境可能可用。"""
+    from marketdata.vendors.kline import fetch_eastmoney_kline
+
+    bars = fetch_eastmoney_kline(secid, int(days)) or []
+    out: list[_DailyBar] = []
+    for b in bars:
+        amt = getattr(b, "amount", None)
+        out.append(
+            {
+                "date": _norm_date(getattr(b, "date", "")),
+                "close": float(getattr(b, "close", 0.0)) or None,
+                "amount_yi": (float(amt) / 1e8) if amt else None,
+                "source": "eastmoney",
+            }
+        )
+    return [b for b in out if b["date"]]
+
+
+def fetch_daily(code: str, days: int = SYNC_DAYS) -> list[_DailyBar]:
+    """默认取数：TQ 优先（生产直连 172.27.16.1 有真实 Amount），东财兜底。
+
+    2026-12-05 实测：本机与生产容器的东财 `push2his` 日K都返回
+    `Server disconnected`（指数日K也走腾讯兜底），所以 ETF 成交额不能再只靠东财。
+    """
+    try:
+        bars = fetch_tq_daily(code, days)
+    except Exception as e:  # noqa: BLE001 - TQ 断了还有兜底
+        logger.warning("[etf-amount] TQ 日线失败 %s: %s", code, e)
+        bars = []
+    if bars:
+        return bars
+    try:
+        return fetch_eastmoney_daily(secid_of(code), days)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[etf-amount] 东财日K失败 %s: %s", code, e)
+        return []
+
 def _upsert_sql() -> str:
     """按库方言取冲突子句（PG/SQLite 均支持 ON CONFLICT）。"""
     return (
@@ -81,7 +167,7 @@ def sync(
     from sqlalchemy import text
 
     if fetcher is None:
-        from marketdata.vendors.kline import fetch_eastmoney_kline as fetcher  # type: ignore[assignment]
+        fetcher = fetch_daily
 
     rows_total = 0
     ok = fail = 0
@@ -106,14 +192,24 @@ def sync(
             continue
         payload = []
         for b in bars:
-            amount = getattr(b, "amount", None)
+            if isinstance(b, Mapping):
+                day = str(b.get("date", ""))[:10]
+                amount_yi = b.get("amount_yi")
+                close = b.get("close")
+                source = str(b.get("source") or "unknown")
+            else:  # 兼容东财 Bar 对象（老测试路径）
+                amount = getattr(b, "amount", None)
+                day = str(getattr(b, "date", ""))[:10]
+                amount_yi = (float(amount) / 1e8) if amount else None
+                close = float(getattr(b, "close", 0.0)) or None
+                source = "eastmoney"
             payload.append(
                 {
                     "etf_code": code,
-                    "trade_date": str(getattr(b, "date", ""))[:10],
-                    "amount_yi": (float(amount) / 1e8) if amount else None,  # 缺失保持 None
-                    "close": float(getattr(b, "close", 0.0)) or None,
-                    "source": "eastmoney",
+                    "trade_date": day,
+                    "amount_yi": amount_yi,  # 缺失保持 None，绝不写 0
+                    "close": close,
+                    "source": source,
                     "updated_at": datetime.now(),
                 }
             )

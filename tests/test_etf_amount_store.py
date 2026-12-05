@@ -127,3 +127,26 @@ def test_secid_handles_exchange_suffix():
     # 不带后缀时按代码判市
     assert store.secid_of("510300") == "1.510300"
     assert store.secid_of("159919") == "0.159919"
+
+
+def test_sync_accepts_tq_dict_bars_and_keeps_source(maker):
+    """TQ 日线返回 dict（Amount 万元已换算成 amount_yi 亿元），source 必须照实落库。"""
+    bars = [
+        {"date": "2026-12-04", "close": 4.1, "amount_yi": 120.66, "source": "tq"},
+        {"date": "2026-12-03", "close": 4.1, "amount_yi": None, "source": "tq"},
+    ]
+    out = store.sync(days=400, codes=["510300.SH"], fetcher=lambda _c, _d: bars, session_factory=maker)
+    assert out["ok"] is True and out["rows"] == 2
+    with maker() as s:
+        rows = s.execute(
+            sa.text("SELECT trade_date, amount_yi, source FROM etf_daily_amount ORDER BY trade_date")
+        ).fetchall()
+    assert rows[0][1] is None and rows[0][2] == "tq"  # 缺失保持 NULL
+    assert rows[1][1] == pytest.approx(120.66)
+
+
+def test_norm_date_handles_tq_and_eastmoney_formats():
+    assert store._norm_date("20251204") == "2025-12-04"
+    assert store._norm_date("2025-12-04") == "2025-12-04"
+    assert store._norm_date("") == ""
+    assert store._norm_date("bad") == ""
