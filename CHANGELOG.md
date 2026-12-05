@@ -1,5 +1,10 @@
 ## [未发布]
 
+### fix-sync 传原始代码给 fetcher（2026-12-05）
+
+- `sync()` 原先把 `secid_of(code)` 传给 fetcher，而默认 fetcher 已经是 TQ（要 `510300.SH`）→ TQ 查不到；兜底东财又把 `1.510300` 二次转换得到 `0.1`，20 只全灭（`rows=0`，日志 `symbol=0.1`）。
+- 改为传**原始代码**，secid 转换只发生在 `fetch_eastmoney_daily` 内部；补「传参不被改写」用例。
+
 ### fix-TQ 数值是字符串（2026-12-05）
 
 - TQ `get_market_data` 的 `Amount/Close` 全部是**字符串**（`"1321787.38"`），原实现用 `isinstance(v, (int, float))` 判断 → 20 只 ETF 的成交额全落成 NULL，`rows` 有值但 `amount_yi` 全空。
