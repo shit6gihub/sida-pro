@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -14,6 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from src.core.timezone import db_now_naive
 from src.web.api import email_verify as ev
 from src.web.migrations import _m256_email_verify_code
 
@@ -76,7 +77,7 @@ def test_expired_code_rejected(maker):
     s = maker()
     try:
         code = ev.issue_code(s, EMAIL, "register")
-        past = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=1)
+        past = db_now_naive() - timedelta(seconds=1)
         s.execute(
             sa.text("UPDATE email_verify_code SET expires_at=:p WHERE email=:e"),
             {"p": past, "e": EMAIL},
@@ -129,7 +130,7 @@ def test_cooldown_is_cross_session(maker):
     # 把创建时间拨回 2 分钟前 → 冷却解除
     c = maker()
     try:
-        old = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=120)
+        old = db_now_naive() - timedelta(seconds=120)
         c.execute(
             sa.text("UPDATE email_verify_code SET created_at=:t WHERE email=:e"),
             {"t": old, "e": EMAIL},

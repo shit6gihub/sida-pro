@@ -12,13 +12,14 @@ import logging
 import os
 import random
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from src.core.timezone import db_now_naive
 from src.web.database import get_db
 from src.web.models import User
 
@@ -84,7 +85,7 @@ def issue_code(db, email: str, purpose: str) -> str:
 
     email_n = _normalize_email(email)
     code = generate_code()
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = db_now_naive()  # 口径: UTC naive → 北京 naive（见 tests/test_timestamp_naive_unification）
     payload = {
         "email": email_n,
         "purpose": purpose,
@@ -171,7 +172,7 @@ def verify_code(email: str, purpose: str, code: str, db=None) -> bool:
         if not row:
             return False
         code_hash, expires_at, used_at, attempts = row
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = db_now_naive()
         expires_at = _as_dt(expires_at)
         used_at = _as_dt(used_at)
         if used_at is not None or expires_at is None or expires_at < now:
@@ -230,7 +231,7 @@ def check_send_cooldown(email: str, purpose: str, db=None) -> Optional[str]:
     created = _as_dt(row[0])
     if created is None:
         return None
-    elapsed = (datetime.utcnow() - created).total_seconds()
+    elapsed = (db_now_naive() - created).total_seconds()
     if elapsed < SEND_COOLDOWN_SECONDS:
         remain = int(SEND_COOLDOWN_SECONDS - elapsed) + 1
         return f"发送过于频繁, 请 {remain} 秒后再试"

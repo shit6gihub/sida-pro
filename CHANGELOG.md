@@ -1,5 +1,10 @@
 ## [未发布]
 
+### fix-验证码时间列口径（2026-12-06）
+
+- CI 门禁 `test_timestamp_naive_unification` 抓到 `email_verify.py` 用了 `datetime.utcnow()` / `now(timezone.utc).replace(tzinfo=None)`：本仓时间列统一 **北京 naive**（`src/core/timezone.db_now_naive()`），UTC naive 写库会与 `func.now()` 差 8 小时。
+- 验证码的签发时间、过期时间、冷却比较、过期清理一律改用 `db_now_naive()`；测试同步改。
+
 ### fix-注册/登录验证码跨进程失效（2026-12-06）
 
 - **现象**：注册页发得出邮件，填入验证码必报「验证码错误或已过期」。
