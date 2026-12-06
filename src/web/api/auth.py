@@ -996,7 +996,7 @@ async def register(data: RegisterRequest, request: Request, response: Response, 
     # 邮箱验证码校验(2026-09-16): purpose=register, 未过期/未使用/匹配
     from src.web.api.email_verify import verify_code
 
-    if not verify_code(email, "register", (data.code or "").strip()):
+    if not verify_code(email, "register", (data.code or "").strip(), db=db):
         raise HTTPException(400, "验证码错误或已过期")
 
     # username 可选: 不传则用 email 前缀生成; 冲突时加随机后缀重试

@@ -80,16 +80,18 @@ def _set_mode(db, mode: str | None) -> None:
 
 
 def _stub_email_code(email: str) -> str:
-    """直接把注册验证码塞进内存 store（绕开真实发信）。"""
-    from src.web.api.email_verify import EmailCode, _lock, _store, _store_key
+    """直接落一条注册验证码（绕开真实发信）。
 
-    code = f"{secrets.randbelow(1000000):06d}"
-    key = email.lower().strip()
-    with _lock:
-        _store[_store_key(key, "register")] = EmailCode(
-            code=code, email=key, purpose="register", created_at=time.time(), used=False
-        )
-    return code
+    2026-12-06: 验证码存储从进程内 dict 改为 `email_verify_code` 表（多 worker 下
+    内存 dict 会让发码/校验落在不同进程而必然失败），这里走同一个 `issue_code`。
+    """
+    from src.web.api.email_verify import issue_code
+
+    db = SessionLocal()
+    try:
+        return issue_code(db, email, "register")
+    finally:
+        db.close()
 
 
 def _register(client, email: str, invite_code: str | None = None, username: str | None = None):

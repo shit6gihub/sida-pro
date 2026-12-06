@@ -23,8 +23,6 @@ EMAIL = "reset-1023@example.com"
 def client(monkeypatch):
     monkeypatch.setattr("src.web.middleware.RATE_LIMIT_ENABLED", False)
     monkeypatch.setattr(ev, "_send_email", lambda *a, **k: True)
-    ev._store.clear()
-
     db = SessionLocal()
     try:
         from tests.conftest import purge_users
@@ -38,13 +36,20 @@ def client(monkeypatch):
     from src.web.app import app
 
     yield TestClient(app)
-    ev._store.clear()
 
 
 def _issue_code(email=EMAIL, purpose="reset") -> str:
-    ev.create_and_send_code(email, purpose)
-    item = ev._store[f"{email}:{purpose}"]
-    return item.code
+    """发码并取回明文。
+
+    2026-12-06: 验证码已从进程内 dict 改成 `email_verify_code` 落库（多 worker 下
+    内存 dict 会让「发码 worker A、校验 worker B」必然失败）。这里直接调 issue_code，
+    与生产同一条路径，只是不发邮件。
+    """
+    db = SessionLocal()
+    try:
+        return ev.issue_code(db, email, purpose)
+    finally:
+        db.close()
 
 
 def _csrf(client) -> str:
