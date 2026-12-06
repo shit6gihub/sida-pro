@@ -65,16 +65,16 @@ def client():
 
 
 def _register(client, email, password="password123", username=None):
-    # 先发验证码(开发模式: SMTP 未配置时验证码打印到日志)
-    from src.web.api.email_verify import _store, _lock, _store_key, EmailCode
-    import secrets, time as _time
-    code = f"{secrets.randbelow(1000000):06d}"
-    email_n = email.lower().strip()
-    with _lock:
-        _store[_store_key(email_n, "register")] = EmailCode(
-            code=code, email=email_n, purpose="register",
-            created_at=_time.time(), used=False,
-        )
+    # 先发验证码：2026-12-06 起验证码落库（多 worker 下内存 dict 必失效），
+    # 测试走同一条 issue_code 路径，只是不发邮件。
+    from src.web.api import email_verify as _ev
+    from src.web.database import SessionLocal as _SL
+
+    _db = _SL()
+    try:
+        code = _ev.issue_code(_db, email, "register")
+    finally:
+        _db.close()
     payload = {"email": email, "password": password, "code": code}
     if username is not None:
         payload["username"] = username

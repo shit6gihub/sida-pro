@@ -2,7 +2,8 @@
 
 - POST /api/auth/send-code: 发送 6 位数字验证码(5 分钟过期, 每邮箱每分钟 1 次)
 - POST /api/auth/login-by-email: 邮箱 + 验证码登录
-- 存储: 进程内 dict + threading.Lock(不依赖 Redis)
+- 存储: `email_verify_code` 表（迁移 256）；2026-12-06 起不再用进程内 dict
+  （多 worker 下「发码落 A、校验落 B」必然判失效，注册页必报验证码错误）
 - SMTP 未配置时走开发模式: 验证码打印到日志
 """
 from __future__ import annotations
@@ -11,9 +12,6 @@ import logging
 import os
 import random
 import re
-import threading
-import time
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -35,59 +33,95 @@ PURPOSES = ("register", "login", "reset")  # 2026-10-23: reset = 忘记密码
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 
 
-@dataclass
-class EmailCode:
-    code: str
-    email: str
-    purpose: str
-    created_at: float
-    used: bool = False
-
-
-# 进程内存储: key = f"{email}:{purpose}"
-_store: dict[str, EmailCode] = {}
-_lock = threading.Lock()
+# ── 验证码存储（2026-12-06 从进程内 dict 改为落库）──────────────────────
+# 生产是 WEB_WORKERS=4 的多进程：内存 dict 下「发码在 worker A、校验在 worker B」
+# 必然判失效，注册/验证码登录都会报「验证码错误或已过期」。落库后跨进程一致。
+MAX_ATTEMPTS = 10
 
 
 def _normalize_email(email: str) -> str:
+    """邮箱归一（小写 + 去空白）。发码与校验必须同一口径，否则永远对不上。"""
     return (email or "").strip().lower()
-
-
-def _store_key(email: str, purpose: str) -> str:
-    return f"{email}:{purpose}"
-
-
-def _purge_expired_locked() -> None:
-    """调用方需持有 _lock。清理过期/已用验证码, 防无限膨胀。"""
-    now = time.time()
-    dead = [
-        k
-        for k, v in _store.items()
-        if v.used or (now - v.created_at) > CODE_TTL_SECONDS
-    ]
-    for k in dead:
-        _store.pop(k, None)
 
 
 def generate_code() -> str:
     return f"{random.randint(0, 999999):06d}"
 
 
-def create_and_send_code(email: str, purpose: str) -> None:
-    """生成验证码、写入存储、发送邮件。调用方已完成限流检查。"""
-    code = generate_code()
-    email_n = _normalize_email(email)
-    with _lock:
-        _purge_expired_locked()
-        _store[_store_key(email_n, purpose)] = EmailCode(
-            code=code,
-            email=email_n,
-            purpose=purpose,
-            created_at=time.time(),
-            used=False,
-        )
+def _as_dt(v):
+    """库里读出的时间可能是 datetime（PG）或字符串（SQLite）——统一成 naive datetime。
 
-    purpose_label = "注册" if purpose == "register" else "登录"
+    SQLite 不认 TIMESTAMP 类型，返回 ISO 字符串；不归一就会在 `expires_at < now`
+    上抛 TypeError（本次改造踩到）。
+    """
+    if v is None or isinstance(v, datetime):
+        return v
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def _code_hash(code: str, email: str, purpose: str) -> str:
+    """sha256(code:email:purpose) —— 库里不落明文验证码。"""
+    import hashlib
+
+    return hashlib.sha256(f"{code}:{email}:{purpose}".encode("utf-8")).hexdigest()
+
+
+def _session(db=None):
+    """没显式传 db 时自己开一个（web 层允许直接用 SessionLocal）。"""
+    if db is not None:
+        return db, False
+    from src.web.database import SessionLocal
+
+    return SessionLocal(), True
+
+
+def issue_code(db, email: str, purpose: str) -> str:
+    """生成并落库一条验证码（覆盖同 (email,purpose) 的旧码），返回明文供发信使用。"""
+    from sqlalchemy import text
+
+    email_n = _normalize_email(email)
+    code = generate_code()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    payload = {
+        "email": email_n,
+        "purpose": purpose,
+        "code_hash": _code_hash(code, email_n, purpose),
+        "created_at": now,
+        "expires_at": now + timedelta(seconds=CODE_TTL_SECONDS),
+    }
+    db.execute(
+        text(
+            "INSERT INTO email_verify_code (email, purpose, code_hash, created_at, expires_at, used_at, attempts) "
+            "VALUES (:email, :purpose, :code_hash, :created_at, :expires_at, NULL, 0) "
+            "ON CONFLICT (email, purpose) DO UPDATE SET "
+            "code_hash = EXCLUDED.code_hash, created_at = EXCLUDED.created_at, "
+            "expires_at = EXCLUDED.expires_at, used_at = NULL, attempts = 0"
+        ),
+        payload,
+    )
+    # 顺手清掉一天前的过期行，避免表无限长（低频写，代价可忽略）
+    db.execute(
+        text("DELETE FROM email_verify_code WHERE expires_at < :cut"),
+        {"cut": now - timedelta(days=1)},
+    )
+    db.commit()
+    return code
+
+
+def create_and_send_code(email: str, purpose: str, db=None) -> None:
+    """生成验证码、落库、发送邮件。调用方已完成限流检查。"""
+    sess, own = _session(db)
+    try:
+        code = issue_code(sess, email, purpose)
+    finally:
+        if own:
+            sess.close()
+
+    email_n = _normalize_email(email)
+    purpose_label = {"register": "注册", "reset": "重置密码"}.get(purpose, "登录")
     subject = f"【数智分析 SIDA】{purpose_label}验证码"
     body = (
         f"您的{purpose_label}验证码是: {code}\n"
@@ -95,34 +129,77 @@ def create_and_send_code(email: str, purpose: str) -> None:
     )
     ok = _send_email(email_n, subject, body)
     if not ok:
-        # 发送失败时移除刚写入的验证码, 避免"以为发了其实没发"
-        with _lock:
-            _store.pop(_store_key(email_n, purpose), None)
+        # 发送失败时删掉刚写入的验证码，避免"以为发了其实没发"
+        sess2, own2 = _session(db)
+        try:
+            from sqlalchemy import text
+
+            sess2.execute(
+                text("DELETE FROM email_verify_code WHERE email = :e AND purpose = :p"),
+                {"e": email_n, "p": purpose},
+            )
+            sess2.commit()
+        finally:
+            if own2:
+                sess2.close()
         if not all([os.getenv("SMTP_HOST"), os.getenv("SMTP_USER"), os.getenv("SMTP_PASS")]):
             # 配置问题 → 说实话, 别让用户"稍后重试"重试到天荒地老
             raise HTTPException(503, "邮件服务未配置, 请把邮箱发给管理员手工开通")
         raise HTTPException(500, "验证码发送失败, 请稍后重试")
 
 
-def verify_code(email: str, purpose: str, code: str) -> bool:
-    """校验验证码: 未过期 + 未使用 + 匹配 → 标记 used 并返回 True。"""
+def verify_code(email: str, purpose: str, code: str, db=None) -> bool:
+    """校验验证码: 未过期 + 未使用 + 匹配 → 原子标记已用并返回 True。
+
+    原子性靠 `UPDATE ... WHERE used_at IS NULL`：并发两次提交同一码，只有一次能成功。
+    """
+    from sqlalchemy import text
+
     email_n = _normalize_email(email)
     code = (code or "").strip()
     if not code:
         return False
-    with _lock:
-        item = _store.get(_store_key(email_n, purpose))
-        if not item:
+    sess, own = _session(db)
+    try:
+        row = sess.execute(
+            text(
+                "SELECT code_hash, expires_at, used_at, attempts FROM email_verify_code "
+                "WHERE email = :e AND purpose = :p"
+            ),
+            {"e": email_n, "p": purpose},
+        ).fetchone()
+        if not row:
             return False
-        if item.used:
+        code_hash, expires_at, used_at, attempts = row
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        expires_at = _as_dt(expires_at)
+        used_at = _as_dt(used_at)
+        if used_at is not None or expires_at is None or expires_at < now:
             return False
-        if (time.time() - item.created_at) > CODE_TTL_SECONDS:
-            _store.pop(_store_key(email_n, purpose), None)
+        if (attempts or 0) >= MAX_ATTEMPTS:
             return False
-        if not hmac_compare(item.code, code):
+        if not hmac_compare(str(code_hash), _code_hash(code, email_n, purpose)):
+            sess.execute(
+                text(
+                    "UPDATE email_verify_code SET attempts = COALESCE(attempts, 0) + 1 "
+                    "WHERE email = :e AND purpose = :p"
+                ),
+                {"e": email_n, "p": purpose},
+            )
+            sess.commit()
             return False
-        item.used = True
-        return True
+        res = sess.execute(
+            text(
+                "UPDATE email_verify_code SET used_at = :now "
+                "WHERE email = :e AND purpose = :p AND used_at IS NULL"
+            ),
+            {"now": now, "e": email_n, "p": purpose},
+        )
+        sess.commit()
+        return bool(res.rowcount)
+    finally:
+        if own:
+            sess.close()
 
 
 def hmac_compare(a: str, b: str) -> bool:
@@ -131,16 +208,32 @@ def hmac_compare(a: str, b: str) -> bool:
     return _hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
-def check_send_cooldown(email: str, purpose: str) -> Optional[str]:
-    """检查发送冷却。返回剩余秒数描述; 无限制返回 None。"""
+def check_send_cooldown(email: str, purpose: str, db=None) -> Optional[str]:
+    """检查发送冷却（跨进程一致）。返回剩余秒数描述; 无限制返回 None。"""
+    from sqlalchemy import text
+
     email_n = _normalize_email(email)
-    with _lock:
-        item = _store.get(_store_key(email_n, purpose))
-        if item and not item.used:
-            elapsed = time.time() - item.created_at
-            if elapsed < SEND_COOLDOWN_SECONDS:
-                remain = int(SEND_COOLDOWN_SECONDS - elapsed) + 1
-                return f"发送过于频繁, 请 {remain} 秒后再试"
+    sess, own = _session(db)
+    try:
+        row = sess.execute(
+            text(
+                "SELECT created_at FROM email_verify_code WHERE email = :e AND purpose = :p "
+                "AND used_at IS NULL"
+            ),
+            {"e": email_n, "p": purpose},
+        ).fetchone()
+    finally:
+        if own:
+            sess.close()
+    if not row or row[0] is None:
+        return None
+    created = _as_dt(row[0])
+    if created is None:
+        return None
+    elapsed = (datetime.utcnow() - created).total_seconds()
+    if elapsed < SEND_COOLDOWN_SECONDS:
+        remain = int(SEND_COOLDOWN_SECONDS - elapsed) + 1
+        return f"发送过于频繁, 请 {remain} 秒后再试"
     return None
 
 
@@ -220,7 +313,7 @@ class LoginByEmailRequest(BaseModel):
 
 
 @router.post("/send-code")
-async def send_code(data: SendCodeRequest, request: Request):
+async def send_code(data: SendCodeRequest, request: Request, db: Session = Depends(get_db)):
     """发送邮箱验证码。purpose: register | login。"""
     email = _normalize_email(data.email)
     if not EMAIL_RE.fullmatch(email):
@@ -229,11 +322,11 @@ async def send_code(data: SendCodeRequest, request: Request):
     if purpose not in PURPOSES:
         raise HTTPException(400, "purpose 必须是 register / login / reset")
 
-    locked_msg = check_send_cooldown(email, purpose)
+    locked_msg = check_send_cooldown(email, purpose, db=db)
     if locked_msg:
         raise HTTPException(429, locked_msg)
 
-    create_and_send_code(email, purpose)
+    create_and_send_code(email, purpose, db=db)
     return {"sent": True, "expire_in": CODE_TTL_SECONDS}
 
 
@@ -262,7 +355,7 @@ async def login_by_email(
     if not code:
         raise HTTPException(400, "请输入验证码")
 
-    if not verify_code(email, "login", code):
+    if not verify_code(email, "login", code, db=db):
         raise HTTPException(400, "验证码错误或已过期")
 
     user = get_user_by_email(db, email)
@@ -359,7 +452,7 @@ async def reset_password_by_email(
         raise HTTPException(400, f"新密码不能超过 {PASSWORD_MAX_LEN} 位")
 
     # 先校验验证码(消费一次性码), 再判断账号 —— 避免未持码的探测者枚举邮箱。
-    if not verify_code(email, "reset", code):
+    if not verify_code(email, "reset", code, db=db):
         raise HTTPException(400, "验证码错误或已过期")
 
     user = get_user_by_email(db, email)

@@ -7470,6 +7470,46 @@ def _m250_prediction_outcome_versions_and_system_scope(conn: Connection) -> None
         )
 
 
+def _m256_email_verify_code(conn: Connection) -> None:
+    """邮箱验证码落库（2026-12-06）。
+
+    为什么改：原来验证码存在**进程内 dict**（`email_verify._store`），而生产是
+    `WEB_WORKERS=4` 的多进程 —— 发码请求落在 worker A、校验请求落在 worker B 时，
+    后者看不到这条码，直接判「验证码错误或已过期」。实测注册页就是这个问题：
+    收得到邮件、填进去必报错（约 3/4 概率）。冷却计时同样在内存里，跨 worker 也失效。
+
+    表口径：
+    - `code_hash` = sha256(code:email:purpose)，**不存明文**；
+    - 每个 (email, purpose) 只保留最新一条（发新码即覆盖旧码）；
+    - `expires_at` 之后一律判失效；`used_at` 非空即已消费（一次性）；
+    - `attempts` 记录错次数，防暴力尝试。
+    """
+    if _has_table(conn, "email_verify_code"):
+        return
+    conn.execute(
+        text(
+            """
+CREATE TABLE IF NOT EXISTS email_verify_code (
+    email VARCHAR(320) NOT NULL,
+    purpose VARCHAR(16) NOT NULL,
+    code_hash VARCHAR(64) NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    used_at TIMESTAMP,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (email, purpose)
+)
+"""
+        )
+    )
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS idx_email_verify_code_expires "
+            "ON email_verify_code (expires_at)"
+        )
+    )
+
+
 def _m255_etf_daily_amount(conn: Connection) -> None:
     """ETF 每日成交额（2026-12-05）。
 
@@ -7923,6 +7963,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(253, "board_replay_snapshot_name", _m253_board_replay_snapshot_name),
     Migration(254, "session_validation", _m254_session_validation),
     Migration(255, "etf_daily_amount", _m255_etf_daily_amount),
+    Migration(256, "email_verify_code", _m256_email_verify_code),
 )
 
 

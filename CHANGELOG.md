@@ -1,5 +1,13 @@
 ## [未发布]
 
+### fix-注册/登录验证码跨进程失效（2026-12-06）
+
+- **现象**：注册页发得出邮件，填入验证码必报「验证码错误或已过期」。
+- **根因**：验证码存在 `email_verify._store`（进程内 dict），而生产 `WEB_WORKERS=4`（`/api/health` 的 `scheduler.leader_state=standby` 即证多进程）。发码落 worker A、校验落 worker B → 后者看不到这条码，约 3/4 概率失败；发送冷却同样在内存里，跨 worker 等于没有限流。
+- **修法**：新增迁移 256 `email_verify_code`，验证码落库（`sha256(code:email:purpose)`，不存明文），每个 (email, purpose) 只留最新一条；`verify_code` 用 `UPDATE ... WHERE used_at IS NULL` 原子消费（并发提交只成功一次）；冷却改查 `created_at`；错码计 `attempts`（≥10 拒绝）。SMTP 发送失败仍走原逻辑（删码 + 明确 500/503）。
+- 兼容 SQLite/PG 两种时间返回值（SQLite 给字符串，PG 给 datetime），否则 `expires_at < now` 直接 TypeError。
+- 测试：新增 `tests/test_email_code_store.py`（跨 session 校验、一次性、错码计次、过期、重发覆盖、purpose 隔离、冷却跨进程、明文不落库）；三个既有用例改走同一条 `issue_code` 路径。
+
 ### fix-两融滞后判定（2026-12-05）
 
 - TQ 落库的日期是 8 位无分隔（`20260922`），直接喂交易日历抛 `ValueError`，被 `except` 吞掉 → `lag_trading_days=None` / `stale=False`，页面把**停更两个半月**的两融序列当成「不滞后」。
